@@ -1,5 +1,11 @@
 export type TipoParecerRH = 'NOMEACAO' | 'EXONERACAO';
 
+export type StatusFluxoParecer =
+  | 'EM_CONFERENCIA'
+  | 'AGUARDANDO_ASSINATURA'
+  | 'ASSINADO'
+  | 'RECUSADO';
+
 export type TipoDocumentoPDF = 'HOLERITE' | 'ESPELHO_PONTO';
 
 export interface UsuarioSistema {
@@ -33,6 +39,13 @@ export interface ParecerRHRegistro {
   docId: string;
   docTitle: string;
   docUrl: string;
+  statusFluxo: StatusFluxoParecer;
+  sgadDocId: number | null;
+  pdfAssinadoDriveId: string | null;
+  pdfAssinadoDriveUrl: string | null;
+  pdfAssinadoNome: string | null;
+  aprovadoEm: string | null;
+  assinadoEm: string | null;
   emitidoPor: string;
   criadoEm: string;
 }

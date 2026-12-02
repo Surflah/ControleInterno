@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auditarAcao, exigirSessaoServidor } from '@/lib/auth-server';
 import {
+  aprovarParecerParaAssinatura,
   emitirParecerRH,
   obterEstadoInicialParecerRH,
   PastaAnoNaoConfiguradaError,
+  sincronizarAssinaturasPendentesPareceres,
 } from '@/services/parecer-rh';
 import { extrairIdPastaDrive } from '@/lib/text-utils';
 import { validarPastaDrive } from '@/services/google-drive';
@@ -29,7 +31,45 @@ export async function POST(req: NextRequest) {
     const sessao = await exigirSessaoServidor();
     const body = await req.json();
 
-    // Ação auxiliar: configurar/atualizar pasta do ano sem emitir parecer
+    // 1) Aprovar parecer após conferência no Google Docs -> Exporta PDF + Envia ao Itapoá Sign
+    if (body.action === 'APROVAR_PARECER') {
+      const parecerId = Number(body.parecerId);
+      if (!parecerId) {
+        return NextResponse.json(
+          { ok: false, error: 'ID do parecer inválido.' },
+          { status: 400 }
+        );
+      }
+
+      const { parecer, sgadWebUrl } = await aprovarParecerParaAssinatura({
+        parecerId,
+        usuario: sessao.username,
+      });
+
+      await auditarAcao({
+        usuario: sessao.username,
+        modulo: 'PARECER_RH',
+        acao: 'PARECER_APROVADO_ENVIADO_ASSINATURA',
+        detalhes: `${parecer.numero} • Pedido Itapoá Sign #${parecer.sgadDocId} (Flavio de Souza Ferreira)`,
+      });
+
+      const estado = await obterEstadoInicialParecerRH();
+      return NextResponse.json({
+        ok: true,
+        parecer,
+        sgadWebUrl,
+        ...estado,
+      });
+    }
+
+    // 2) Sincronizar assinaturas pendentes no Itapoá Sign -> Salvar PDF assinado no Google Drive
+    if (body.action === 'SINCRONIZAR_ASSINATURAS') {
+      const sync = await sincronizarAssinaturasPendentesPareceres();
+      const estado = await obterEstadoInicialParecerRH();
+      return NextResponse.json({ ok: true, sync, ...estado });
+    }
+
+    // 3) Configurar/atualizar pasta do ano
     if (body.action === 'CONFIGURAR_PASTA_ANO') {
       const ano = Number(body.ano || new Date().getFullYear());
       const rawUrl = String(body.pastaLinkOuId || '');
@@ -52,7 +92,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, pastaInfo, ...estado });
     }
 
-    // Ação auxiliar: ajustar contador anual manualmente se necessário
+    // 4) Ajustar contador anual manualmente se necessário
     if (body.action === 'AJUSTAR_NUMERACAO_ANO') {
       const ano = Number(body.ano || new Date().getFullYear());
       const proximoDesejado = Number(body.proximoNumero || 1);
@@ -73,7 +113,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, ...estado });
     }
 
-    // Emissão de Parecer Nomeação / Exoneração
+    // 5) Emissão de Parecer Nomeação / Exoneração (gera o Google Docs para conferência)
     const tipo: TipoParecerRH =
       body.tipo === 'EXONERACAO' ? 'EXONERACAO' : 'NOMEACAO';
     const nome = String(body.nome || '');
@@ -117,7 +157,7 @@ export async function POST(req: NextRequest) {
         { status: 428 }
       );
     }
-    const msg = err instanceof Error ? err.message : 'Erro ao emitir parecer.';
+    const msg = err instanceof Error ? err.message : 'Erro ao processar operação.';
     return NextResponse.json(
       { ok: false, error: msg },
       { status: msg === 'NAO_AUTENTICADO' ? 401 : 400 }

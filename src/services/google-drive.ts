@@ -518,6 +518,93 @@ export async function descobrirMaiorNumeroParecerNaPastaDrive(
   }
 }
 
+export async function exportarGoogleDocComoPdfBuffer(docId: string): Promise<Buffer> {
+  const drive = await getDriveClient();
+  const res = await executeWithBackoff(() =>
+    drive.files.export(
+      {
+        fileId: docId,
+        mimeType: 'application/pdf',
+      },
+      { responseType: 'arraybuffer' }
+    )
+  );
+  return Buffer.from(res.data as ArrayBuffer);
+}
+
+export async function salvarPdfNaPastaDoDrive(params: {
+  folderId: string;
+  nomeArquivo: string;
+  pdfBuffer: Buffer;
+}): Promise<{ fileId: string; fileUrl: string }> {
+  const drive = await getDriveClient();
+  const escaped = params.nomeArquivo.replace(/'/g, "\\'");
+
+  const existing = await drive.files.list({
+    q: `name = '${escaped}' and '${params.folderId}' in parents and trashed = false`,
+    fields: 'files(id, webViewLink)',
+    pageSize: 3,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+
+  if (existing.data.files && existing.data.files.length > 0 && existing.data.files[0].id) {
+    const existingId = existing.data.files[0].id;
+    const updated = await executeWithBackoff(() =>
+      drive.files.update({
+        fileId: existingId,
+        supportsAllDrives: true,
+        fields: 'id, webViewLink',
+        media: {
+          mimeType: 'application/pdf',
+          body: Readable.from(params.pdfBuffer),
+        },
+      })
+    );
+    const id = updated.data.id || existingId;
+    return {
+      fileId: id,
+      fileUrl: updated.data.webViewLink || `https://drive.google.com/file/d/${id}/view`,
+    };
+  }
+
+  const created = await executeWithBackoff(() =>
+    drive.files.create({
+      supportsAllDrives: true,
+      fields: 'id, webViewLink',
+      requestBody: {
+        name: params.nomeArquivo,
+        parents: [params.folderId],
+      },
+      media: {
+        mimeType: 'application/pdf',
+        body: Readable.from(params.pdfBuffer),
+      },
+    })
+  );
+
+  const id = created.data.id!;
+  return {
+    fileId: id,
+    fileUrl: created.data.webViewLink || `https://drive.google.com/file/d/${id}/view`,
+  };
+}
+
+export async function baixarArquivoDriveBuffer(fileId: string): Promise<Buffer> {
+  const drive = await getDriveClient();
+  const res = await executeWithBackoff(() =>
+    drive.files.get(
+      {
+        fileId,
+        alt: 'media',
+        supportsAllDrives: true,
+      },
+      { responseType: 'arraybuffer' }
+    )
+  );
+  return Buffer.from(res.data as ArrayBuffer);
+}
+
 export async function executarSalvarAnexosGmail(): Promise<{
   statusHttp: number;
   respostaTexto: string;

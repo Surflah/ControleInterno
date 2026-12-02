@@ -2,19 +2,33 @@ import {
   copiarModeloGoogleDocComFallback,
   descobrirMaiorNumeroParecerNaPastaDrive,
   executeWithBackoff,
+  exportarGoogleDocComoPdfBuffer,
   getDocsClient,
+  salvarPdfNaPastaDoDrive,
   validarPastaDrive,
 } from '@/services/google-drive';
 import {
   atualizarSequencialAno,
+  gravarAuditLog,
+  listarPareceresAguardandoAssinatura,
   listarPareceresRH,
   listarPastasAnuaisParecer,
+  marcarParecerAguardandoAssinatura,
+  marcarParecerAssinadoNoDrive,
+  marcarParecerAssinaturaRecusada,
+  obterParecerRHPorId,
   obterPastaAnoParecer,
   obterSetting,
   obterUltimoSequencialAno,
   registrarParecerRH,
   salvarPastaAnoParecer,
 } from '@/services/db';
+import {
+  baixarPdfAssinadoDoSGAD,
+  consultarDocumentoSGAD,
+  criarPedidoAssinaturaFlavioSGAD,
+  obterUrlPublicaDocumentoSGAD,
+} from '@/services/itapoa-sign';
 import {
   extrairIdPastaDrive,
   formatarCPF,
@@ -23,7 +37,143 @@ import {
 } from '@/lib/text-utils';
 import type { ParecerRHRegistro, TipoParecerRH } from '@/core/types';
 
+let sincronizandoAssinaturas = false;
+let monitorInterval: ReturnType<typeof setInterval> | null = null;
+
+export function garantirMonitorAssinaturasAtivo(): void {
+  if (monitorInterval) return;
+  monitorInterval = setInterval(() => {
+    sincronizarAssinaturasPendentesPareceres().catch((err) => {
+      console.error('Aviso no monitor automático de assinaturas:', err);
+    });
+  }, 15_000);
+}
+
+function encerrarMonitorSeVazio(): void {
+  const pendentes = listarPareceresAguardandoAssinatura();
+  if (pendentes.length === 0 && monitorInterval) {
+    clearInterval(monitorInterval);
+    monitorInterval = null;
+  }
+}
+
+export async function sincronizarAssinaturasPendentesPareceres(): Promise<{
+  verificados: number;
+  concluidosAgora: number;
+}> {
+  const pendentes = listarPareceresAguardandoAssinatura();
+  if (pendentes.length === 0) {
+    encerrarMonitorSeVazio();
+    return { verificados: 0, concluidosAgora: 0 };
+  }
+
+  garantirMonitorAssinaturasAtivo();
+
+  if (sincronizandoAssinaturas) {
+    return { verificados: pendentes.length, concluidosAgora: 0 };
+  }
+
+  sincronizandoAssinaturas = true;
+  let concluidosAgora = 0;
+
+  try {
+    for (const p of pendentes) {
+      if (!p.sgadDocId) continue;
+      try {
+        const st = await consultarDocumentoSGAD(p.sgadDocId);
+
+        if (st.status === 'ASSINADO' && st.caminhoPdfAtual) {
+          // 1) Baixa o PDF assinado diretamente em memória (sem salvar arquivo em disco na VPS)
+          const pdfAssinadoBuffer = await baixarPdfAssinadoDoSGAD(
+            st.caminhoPdfAtual
+          );
+
+          // 2) Salva o PDF assinado na mesma pasta anual do Google Drive onde ficou o Google Docs
+          const nomePdfAssinado = `${p.docTitle} - Assinado.pdf`;
+          const salvoDrive = await salvarPdfNaPastaDoDrive({
+            folderId: p.folderId,
+            nomeArquivo: nomePdfAssinado,
+            pdfBuffer: pdfAssinadoBuffer,
+          });
+
+          // 3) Registra o arquivo do Drive no banco SQLite
+          marcarParecerAssinadoNoDrive({
+            id: p.id,
+            pdfDriveId: salvoDrive.fileId,
+            pdfDriveUrl: salvoDrive.fileUrl,
+            pdfNome: nomePdfAssinado,
+          });
+
+          gravarAuditLog({
+            usuario: 'itapoa-sign',
+            modulo: 'PARECER_RH',
+            acao: 'PARECER_ASSINADO_ARQUIVADO_DRIVE',
+            detalhes: `${p.numero} • Salvo no Drive: ${nomePdfAssinado} (${salvoDrive.fileId})`,
+          });
+
+          concluidosAgora++;
+        } else if (st.status === 'RECUSADO') {
+          marcarParecerAssinaturaRecusada(p.id);
+          gravarAuditLog({
+            usuario: 'itapoa-sign',
+            modulo: 'PARECER_RH',
+            acao: 'PARECER_ASSINATURA_RECUSADA',
+            detalhes: `${p.numero} • Documento SGAD #${p.sgadDocId} recusado`,
+          });
+        }
+      } catch (err) {
+        console.error(
+          `Erro ao sincronizar assinatura do parecer ${p.numero} (SGAD #${p.sgadDocId}):`,
+          err
+        );
+      }
+    }
+  } finally {
+    sincronizandoAssinaturas = false;
+    encerrarMonitorSeVazio();
+  }
+
+  return { verificados: pendentes.length, concluidosAgora };
+}
+
+export async function aprovarParecerParaAssinatura(params: {
+  parecerId: number;
+  usuario: string;
+}): Promise<{
+  parecer: ParecerRHRegistro;
+  sgadWebUrl: string;
+}> {
+  const parecer = obterParecerRHPorId(params.parecerId);
+  if (!parecer) {
+    throw new Error('Parecer não encontrado.');
+  }
+
+  // 1) Exporta a versão atual do Google Docs (já com suas conferências/edições) para PDF em memória
+  const pdfBuffer = await exportarGoogleDocComoPdfBuffer(parecer.docId);
+
+  // 2) Envia o PDF em memória para o Itapoá Sign na mesma VPS solicitando assinatura de Flavio de Souza Ferreira
+  const { sgadDocId, sgadWebUrl } = await criarPedidoAssinaturaFlavioSGAD({
+    descricao: parecer.docTitle,
+    nomeArquivoPdf: `${parecer.docTitle}.pdf`,
+    pdfBuffer,
+  });
+
+  // 3) Marca como aguardando assinatura e inicia o monitor automático de retorno
+  const atualizado = marcarParecerAguardandoAssinatura(parecer.id, sgadDocId);
+  garantirMonitorAssinaturasAtivo();
+
+  return {
+    parecer: atualizado || parecer,
+    sgadWebUrl,
+  };
+}
+
 export async function obterEstadoInicialParecerRH() {
+  // Se houver pareceres aguardando assinatura, sincroniza automaticamente antes de devolver a lista
+  if (listarPareceresAguardandoAssinatura().length > 0) {
+    await sincronizarAssinaturasPendentesPareceres();
+  }
+
   const hoje = obterDataAtualPartesSP();
   const anoAtual = hoje.ano;
   const pastaAno = obterPastaAnoParecer(anoAtual);
@@ -51,6 +201,7 @@ export async function obterEstadoInicialParecerRH() {
     ultimoSequencial: ultimoSeq,
     proximoSequencial,
     proximoNumero,
+    itapoaSignBaseUrl: obterUrlPublicaDocumentoSGAD(0).replace(/\/documentos\/0$/, ''),
     historico: listarPareceresRH(80),
   };
 }
@@ -89,7 +240,6 @@ export async function emitirParecerRH(params: {
     throw new Error('Informe um CPF válido com 11 dígitos.');
   }
 
-  // 1) Verifica ou configura a pasta do ano no Google Drive
   let pastaAno = obterPastaAnoParecer(ano);
   if (params.pastaAnoLinkOuId) {
     const extraido = extrairIdPastaDrive(params.pastaAnoLinkOuId);
@@ -107,7 +257,6 @@ export async function emitirParecerRH(params: {
     throw new PastaAnoNaoConfiguradaError(ano);
   }
 
-  // 2) Calcula o próximo número sequencial do ano (sincronizando com o Drive)
   let ultimoSeq = obterUltimoSequencialAno(ano);
   const maiorNoDrive = await descobrirMaiorNumeroParecerNaPastaDrive(
     pastaAno.folderId,
@@ -133,14 +282,12 @@ export async function emitirParecerRH(params: {
   const templateDocId = obterSetting('PARECER_TEMPLATE_DOC_ID');
   const docTitle = `Parecer Controle Interno ${numero} - ${tipoTitulo} - ${nomeLimpo}`;
 
-  // 3) Copia o documento modelo para a pasta do ano
   const { docId, docUrl } = await copiarModeloGoogleDocComFallback({
     templateDocId,
     titulo: docTitle,
     folderId: pastaAno.folderId,
   });
 
-  // 4) Preenche os placeholders no Google Docs
   const docs = await getDocsClient();
   const requests: Array<{
     replaceAllText: {
@@ -150,7 +297,6 @@ export async function emitirParecerRH(params: {
   }> = [];
 
   if (!cargoLimpo) {
-    // Quando Cargo não é informado, ajusta o texto corrido para não sobrar "ao cargo de , conforme"
     requests.push({
       replaceAllText: {
         containsText: { text: ' ao cargo de <<Cargo>>', matchCase: true },
@@ -218,7 +364,6 @@ export async function emitirParecerRH(params: {
     })
   );
 
-  // 5) Persiste registro no banco SQLite e avança o contador anual
   return registrarParecerRH({
     ano,
     sequencial,

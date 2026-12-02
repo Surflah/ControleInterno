@@ -212,14 +212,23 @@ export default function DashboardModule({
                       </td>
                       <td data-label="Servidor">{p.nomeServidor}</td>
                       <td data-label="Documento">
-                        <a
-                          href={p.docUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ color: '#0284c7', fontWeight: 600 }}
-                        >
-                          Abrir Doc ↗
-                        </a>
+                        {p.statusFluxo === 'ASSINADO' ? (
+                          <a
+                            href={`/api/rh/pareceres/download?id=${p.id}`}
+                            style={{ color: '#047857', fontWeight: 700 }}
+                          >
+                            ⬇ PDF Assinado
+                          </a>
+                        ) : (
+                          <a
+                            href={p.docUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ color: '#0284c7', fontWeight: 600 }}
+                          >
+                            Abrir Doc ↗
+                          </a>
+                        )}
                       </td>
                     </tr>
                   ))}

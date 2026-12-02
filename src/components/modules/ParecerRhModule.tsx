@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { formatarCPF, validarCPF } from '@/lib/text-utils';
 import type { ParecerRHRegistro, PastaAnualParecer, TipoParecerRH } from '@/core/types';
 
@@ -22,6 +22,9 @@ export default function ParecerRhModule() {
   const [proximoNumero, setProximoNumero] = useState<string>('...');
   const [proximoSeq, setProximoSeq] = useState<number>(1);
   const [pastaAnoAtual, setPastaAnoAtual] = useState<PastaAnualParecer | null>(null);
+  const [itapoaSignBaseUrl, setItapoaSignBaseUrl] = useState<string>(
+    'https://itapoasign.camaraitapoa.sc.gov.br'
+  );
   const [historico, setHistorico] = useState<ParecerRHRegistro[]>([]);
 
   const [tipo, setTipo] = useState<TipoParecerRH>('NOMEACAO');
@@ -32,32 +35,75 @@ export default function ParecerRhModule() {
   const [seqManual, setSeqManual] = useState<string>('');
 
   const [enviando, setEnviando] = useState(false);
+  const [aprovandoId, setAprovandoId] = useState<number | null>(null);
+  const [verificandoAssinatura, setVerificandoAssinatura] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [ultimoEmitido, setUltimoEmitido] = useState<ParecerRHRegistro | null>(null);
+  const [parecerEmDestaqueId, setParecerEmDestaqueId] = useState<number | null>(null);
   const [busca, setBusca] = useState('');
 
-  // Modal nativo <dialog> para configurar pasta do ano quando não existir (1º do ano) ou quando quiser trocar
+  // Modal nativo <dialog> para configurar pasta do ano
   const dialogPastaRef = useRef<HTMLDialogElement | null>(null);
   const [linkPastaAno, setLinkPastaAno] = useState('');
   const [reenviarAposPasta, setReenviarAposPasta] = useState(false);
 
-  async function carregarEstado() {
+  const aplicarEstadoServidor = useCallback((data: Record<string, unknown>) => {
+    if (typeof data.anoAtual === 'number') setAnoAtual(data.anoAtual);
+    if (typeof data.dataHojeExtenso === 'string') setDataExtenso(data.dataHojeExtenso);
+    if (typeof data.proximoNumero === 'string') setProximoNumero(data.proximoNumero);
+    if (typeof data.proximoSequencial === 'number') {
+      setProximoSeq(data.proximoSequencial);
+      setSeqManual((prev) => prev || String(data.proximoSequencial));
+    }
+    if ('pastaAnoAtual' in data) {
+      setPastaAnoAtual((data.pastaAnoAtual as PastaAnualParecer | null) || null);
+    }
+    if (typeof data.itapoaSignBaseUrl === 'string' && data.itapoaSignBaseUrl) {
+      setItapoaSignBaseUrl(data.itapoaSignBaseUrl);
+    }
+    if (Array.isArray(data.historico)) {
+      setHistorico(data.historico as ParecerRHRegistro[]);
+    }
+  }, []);
+
+  const carregarEstado = useCallback(async () => {
     const res = await fetch('/api/rh/pareceres');
     const data = await res.json();
     if (data.ok) {
-      setAnoAtual(data.anoAtual);
-      setDataExtenso(data.dataHojeExtenso);
-      setProximoNumero(data.proximoNumero);
-      setProximoSeq(data.proximoSequencial);
-      setSeqManual(String(data.proximoSequencial));
-      setPastaAnoAtual(data.pastaAnoAtual || null);
-      setHistorico(data.historico || []);
+      aplicarEstadoServidor(data);
     }
-  }
+  }, [aplicarEstadoServidor]);
 
   useEffect(() => {
     carregarEstado();
-  }, []);
+  }, [carregarEstado]);
+
+  // Enquanto houver qualquer parecer aguardando assinatura no Itapoá Sign,
+  // sincroniza automaticamente a cada 6 segundos para puxar o PDF assinado para o Google Drive!
+  const possuiAguardandoAssinatura = historico.some(
+    (h) => h.statusFluxo === 'AGUARDANDO_ASSINATURA'
+  );
+
+  useEffect(() => {
+    if (!possuiAguardandoAssinatura) return;
+
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/rh/pareceres', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'SINCRONIZAR_ASSINATURAS' }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          aplicarEstadoServidor(data);
+        }
+      } catch {
+        // tentativa silenciosa
+      }
+    }, 6000);
+
+    return () => clearInterval(timer);
+  }, [possuiAguardandoAssinatura, aplicarEstadoServidor]);
 
   function abrirModalPastaAno(deveReenviar: boolean) {
     setReenviarAposPasta(deveReenviar);
@@ -77,7 +123,6 @@ export default function ParecerRhModule() {
       return;
     }
 
-    // Se o ano ainda não tiver pasta configurada, pede primeiro o link/ID da pasta do ano!
     if (!pastaAnoAtual?.folderId && !pastaOverride) {
       abrirModalPastaAno(true);
       return;
@@ -111,16 +156,12 @@ export default function ParecerRhModule() {
         return;
       }
 
-      setUltimoEmitido(data.parecer);
-      setAnoAtual(data.anoAtual);
-      setDataExtenso(data.dataHojeExtenso);
-      setProximoNumero(data.proximoNumero);
-      setProximoSeq(data.proximoSequencial);
-      setSeqManual(String(data.proximoSequencial));
-      setPastaAnoAtual(data.pastaAnoAtual || null);
-      setHistorico(data.historico || []);
+      aplicarEstadoServidor(data);
+      if (data.parecer?.id) {
+        setParecerEmDestaqueId(data.parecer.id);
+        setSeqManual(String(data.proximoSequencial));
+      }
 
-      // Limpa campos para o próximo
       setNome('');
       setCpf('');
       setCargo('');
@@ -129,6 +170,50 @@ export default function ParecerRhModule() {
       setErro('Erro de comunicação com o servidor ao gerar o parecer.');
     } finally {
       setEnviando(false);
+    }
+  }
+
+  async function handleAprovarParecer(parecerId: number) {
+    setErro(null);
+    setAprovandoId(parecerId);
+    try {
+      const res = await fetch('/api/rh/pareceres', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'APROVAR_PARECER',
+          parecerId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setErro(data.error || 'Erro ao aprovar parecer e enviar para assinatura.');
+        return;
+      }
+      aplicarEstadoServidor(data);
+      setParecerEmDestaqueId(parecerId);
+    } catch {
+      setErro('Falha ao conectar com o serviço de assinatura digital.');
+    } finally {
+      setAprovandoId(null);
+    }
+  }
+
+  async function handleSincronizarManual() {
+    setVerificandoAssinatura(true);
+    setErro(null);
+    try {
+      const res = await fetch('/api/rh/pareceres', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SINCRONIZAR_ASSINATURAS' }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        aplicarEstadoServidor(data);
+      }
+    } finally {
+      setVerificandoAssinatura(false);
     }
   }
 
@@ -160,9 +245,7 @@ export default function ParecerRhModule() {
         if (!res.ok || !data.ok) {
           setErro(data.error || 'Pasta inválida.');
         } else {
-          setPastaAnoAtual(data.pastaAnoAtual);
-          setProximoNumero(data.proximoNumero);
-          setProximoSeq(data.proximoSequencial);
+          aplicarEstadoServidor(data);
           dialogPastaRef.current?.close();
         }
       } finally {
@@ -170,6 +253,16 @@ export default function ParecerRhModule() {
       }
     }
   }
+
+  // Destaca o parecer recém-emitido ou qualquer parecer em conferência/aguardando assinatura
+  const parecerAtivo =
+    historico.find((h) => h.id === parecerEmDestaqueId) ||
+    historico.find(
+      (h) =>
+        h.statusFluxo === 'EM_CONFERENCIA' ||
+        h.statusFluxo === 'AGUARDANDO_ASSINATURA'
+    ) ||
+    null;
 
   const historicoFiltrado = historico.filter((item) => {
     if (!busca.trim()) return true;
@@ -185,52 +278,164 @@ export default function ParecerRhModule() {
     ? `${String(Number(seqManual || 1)).padStart(2, '0')}-${anoAtual}`
     : proximoNumero;
 
+  function renderBadgeStatus(item: ParecerRHRegistro) {
+    switch (item.statusFluxo) {
+      case 'ASSINADO':
+        return <span className="badge badge-ok">Assinado no Drive ✓</span>;
+      case 'AGUARDANDO_ASSINATURA':
+        return <span className="badge badge-warn">Aguardando Assinatura</span>;
+      case 'RECUSADO':
+        return <span className="badge badge-err">Assinatura Recusada</span>;
+      default:
+        return <span className="badge badge-neutral">Em Conferência (Docs)</span>;
+    }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
-      {/* Banner de Sucesso do Parecer Recém-Gerado */}
-      {ultimoEmitido && (
+      {/* Painel de Fluxo do Parecer em Destaque (Conferência -> Aprovar -> Assinatura -> Download Drive) */}
+      {parecerAtivo && (
         <div
           style={{
-            padding: '20px 22px',
-            borderRadius: '16px',
-            background: '#ecfdf5',
-            border: '1px solid #6ee7b7',
+            padding: '22px 24px',
+            borderRadius: '18px',
+            background:
+              parecerAtivo.statusFluxo === 'ASSINADO'
+                ? '#ecfdf5'
+                : parecerAtivo.statusFluxo === 'AGUARDANDO_ASSINATURA'
+                  ? '#fffbeb'
+                  : '#f0f9ff',
+            border: `1px solid ${
+              parecerAtivo.statusFluxo === 'ASSINADO'
+                ? '#6ee7b7'
+                : parecerAtivo.statusFluxo === 'AGUARDANDO_ASSINATURA'
+                  ? '#fcd34d'
+                  : '#7dd3fc'
+            }`,
             display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '16px',
+            flexDirection: 'column',
+            gap: '14px',
           }}
         >
-          <div>
-            <span className="badge badge-ok" style={{ marginBottom: '6px' }}>
-              Parecer Gerado com Sucesso no Google Drive
-            </span>
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#064e3b' }}>
-              {ultimoEmitido.docTitle}
-            </h3>
-            <p style={{ fontSize: '0.84rem', color: '#047857' }}>
-              CPF: <span className="mono">{ultimoEmitido.cpf}</span> • Data:{' '}
-              {ultimoEmitido.dataExtenso}
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <a
-              href={ultimoEmitido.docUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-primary"
-            >
-              Abrir Google Doc para Assinar ↗
-            </a>
-            <a
-              href={`https://drive.google.com/drive/folders/${ultimoEmitido.folderId}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-secondary"
-            >
-              Abrir Pasta {ultimoEmitido.ano} ↗
-            </a>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: '14px',
+            }}
+          >
+            <div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap' }}>
+                {renderBadgeStatus(parecerAtivo)}
+                <span className="mono" style={{ fontSize: '0.78rem', color: '#475569' }}>
+                  Parecer Nº {parecerAtivo.numero}
+                </span>
+              </div>
+              <h3 style={{ fontSize: '1.08rem', fontWeight: 800, color: '#0f172a' }}>
+                {parecerAtivo.docTitle}
+              </h3>
+              <p style={{ fontSize: '0.85rem', color: '#334155', marginTop: '3px' }}>
+                {parecerAtivo.statusFluxo === 'EM_CONFERENCIA' &&
+                  '1º Passo: Abra o Google Docs para conferir ou editar o texto. Depois clique em "Aprovar" para gerar o PDF e enviar para sua assinatura digital no Itapoá Sign.'}
+                {parecerAtivo.statusFluxo === 'AGUARDANDO_ASSINATURA' &&
+                  '2º Passo: Pedido de assinatura enviado para Flavio de Souza Ferreira no Itapoá Sign! Assim que assinar (no celular ou web), o PDF assinado será salvo automaticamente na pasta do ano no Google Drive.'}
+                {parecerAtivo.statusFluxo === 'ASSINADO' &&
+                  `Concluído! O PDF assinado já voltou do Itapoá Sign e está salvo na pasta de ${parecerAtivo.ano} no Google Drive (sem ocupar espaço na VPS).`}
+                {parecerAtivo.statusFluxo === 'RECUSADO' &&
+                  'O pedido de assinatura anterior foi recusado. Você pode ajustar o Google Docs e clicar em Aprovar novamente.'}
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {(parecerAtivo.statusFluxo === 'EM_CONFERENCIA' ||
+                parecerAtivo.statusFluxo === 'RECUSADO') && (
+                <>
+                  <a
+                    href={parecerAtivo.docUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-secondary"
+                  >
+                    1. Conferir / Editar Docs ↗
+                  </a>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={aprovandoId === parecerAtivo.id}
+                    onClick={() => handleAprovarParecer(parecerAtivo.id)}
+                  >
+                    {aprovandoId === parecerAtivo.id
+                      ? 'Gerando PDF e Enviando ao Itapoá Sign...'
+                      : '✓ 2. Aprovar e Solicitar Assinatura'}
+                  </button>
+                </>
+              )}
+
+              {parecerAtivo.statusFluxo === 'AGUARDANDO_ASSINATURA' && (
+                <>
+                  {parecerAtivo.sgadDocId && (
+                    <a
+                      href={`${itapoaSignBaseUrl}/documentos/${parecerAtivo.sgadDocId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-cyan"
+                    >
+                      Abrir no Itapoá Sign ↗
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={verificandoAssinatura}
+                    onClick={handleSincronizarManual}
+                  >
+                    {verificandoAssinatura
+                      ? 'Verificando...'
+                      : '↻ Verificar Assinatura Agora'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={aprovandoId === parecerAtivo.id}
+                    onClick={() => handleAprovarParecer(parecerAtivo.id)}
+                    title="Caso tenha editado o Google Docs novamente antes de assinar"
+                  >
+                    Reenviar PDF do Docs
+                  </button>
+                </>
+              )}
+
+              {parecerAtivo.statusFluxo === 'ASSINADO' && (
+                <>
+                  <a
+                    href={`/api/rh/pareceres/download?id=${parecerAtivo.id}`}
+                    className="btn btn-primary"
+                  >
+                    ⬇ Baixar PDF Assinado
+                  </a>
+                  {parecerAtivo.pdfAssinadoDriveUrl && (
+                    <a
+                      href={parecerAtivo.pdfAssinadoDriveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary"
+                    >
+                      Ver PDF no Drive ↗
+                    </a>
+                  )}
+                  <a
+                    href={`https://drive.google.com/drive/folders/${parecerAtivo.folderId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-secondary"
+                  >
+                    Pasta {parecerAtivo.ano} ↗
+                  </a>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -254,7 +459,7 @@ export default function ParecerRhModule() {
               Novo Parecer de Controle Interno — RH
             </h2>
             <p style={{ fontSize: '0.85rem', color: '#64748b' }}>
-              Preencha apenas Nome, CPF e selecione Nomeação ou Exoneração. Numeração e data são geradas automaticamente.
+              Gera o Google Docs para conferência → ao clicar em <strong>Aprovar</strong>, exporta o PDF, solicita sua assinatura no Itapoá Sign e devolve assinado para a pasta do ano no Google Drive.
             </p>
           </div>
 
@@ -471,14 +676,14 @@ export default function ParecerRhModule() {
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
             <button type="submit" className="btn btn-primary" disabled={enviando}>
               {enviando
-                ? 'Gerando Parecer no Google Docs...'
-                : `Emitir Parecer Nº ${numeroExibido}`}
+                ? 'Gerando Google Docs para Conferência...'
+                : `Emitir Parecer Nº ${numeroExibido} (Gerar Docs)`}
             </button>
           </div>
         </form>
       </div>
 
-      {/* Histórico de Pareceres */}
+      {/* Histórico e Acompanhamento de Pareceres */}
       <div className="surface-card">
         <div
           style={{
@@ -490,9 +695,22 @@ export default function ParecerRhModule() {
             marginBottom: '14px',
           }}
         >
-          <h2 style={{ fontSize: '1.02rem', fontWeight: 700 }}>
-            Histórico de Pareceres Emitidos
-          </h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <h2 style={{ fontSize: '1.02rem', fontWeight: 700 }}>
+              Histórico e Assinaturas de Pareceres
+            </h2>
+            {possuiAguardandoAssinatura && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={verificandoAssinatura}
+                onClick={handleSincronizarManual}
+              >
+                {verificandoAssinatura ? 'Sincronizando...' : '↻ Atualizar Assinaturas'}
+              </button>
+            )}
+          </div>
+
           <input
             type="search"
             className="input"
@@ -511,15 +729,18 @@ export default function ParecerRhModule() {
                 <tr>
                   <th>Número</th>
                   <th>Tipo</th>
-                  <th>Nome</th>
-                  <th>CPF</th>
-                  <th>Data no Parecer</th>
-                  <th>Ação</th>
+                  <th>Nome / CPF</th>
+                  <th>Situação</th>
+                  <th>Ações</th>
                 </tr>
               </thead>
               <tbody>
                 {historicoFiltrado.map((item) => (
-                  <tr key={item.id}>
+                  <tr
+                    key={item.id}
+                    onClick={() => setParecerEmDestaqueId(item.id)}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <td data-label="Número" className="mono" style={{ fontWeight: 700 }}>
                       {item.numero}
                     </td>
@@ -530,22 +751,59 @@ export default function ParecerRhModule() {
                         {item.tipo === 'NOMEACAO' ? 'Nomeação' : 'Exoneração'}
                       </span>
                     </td>
-                    <td data-label="Nome" style={{ fontWeight: 600 }}>
-                      {item.nomeServidor}
+                    <td data-label="Servidor">
+                      <div style={{ fontWeight: 600 }}>{item.nomeServidor}</div>
+                      <div className="mono" style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                        {item.cpf} • {item.dataExtenso}
+                      </div>
                     </td>
-                    <td data-label="CPF" className="mono">
-                      {item.cpf}
-                    </td>
-                    <td data-label="Data">{item.dataExtenso}</td>
-                    <td data-label="Ação">
-                      <a
-                        href={item.docUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-secondary btn-sm"
-                      >
-                        Abrir Google Doc ↗
-                      </a>
+                    <td data-label="Situação">{renderBadgeStatus(item)}</td>
+                    <td
+                      data-label="Ações"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <a
+                          href={item.docUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-secondary btn-sm"
+                        >
+                          Docs ↗
+                        </a>
+
+                        {(item.statusFluxo === 'EM_CONFERENCIA' ||
+                          item.statusFluxo === 'RECUSADO') && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={aprovandoId === item.id}
+                            onClick={() => handleAprovarParecer(item.id)}
+                          >
+                            {aprovandoId === item.id ? 'Enviando...' : '✓ Aprovar'}
+                          </button>
+                        )}
+
+                        {item.statusFluxo === 'AGUARDANDO_ASSINATURA' && item.sgadDocId && (
+                          <a
+                            href={`${itapoaSignBaseUrl}/documentos/${item.sgadDocId}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-cyan btn-sm"
+                          >
+                            Itapoá Sign ↗
+                          </a>
+                        )}
+
+                        {item.statusFluxo === 'ASSINADO' && (
+                          <a
+                            href={`/api/rh/pareceres/download?id=${item.id}`}
+                            className="btn btn-primary btn-sm"
+                          >
+                            ⬇ Baixar PDF Assinado
+                          </a>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -568,7 +826,7 @@ export default function ParecerRhModule() {
                 Pasta do Google Drive — Ano {anoAtual}
               </h1>
               <p style={{ fontSize: '0.84rem', color: '#64748b', marginTop: '4px' }}>
-                Cole abaixo o link ou o ID da pasta do Google Drive onde os pareceres de {anoAtual} devem ser salvos. Esta configuração só é pedida uma vez por ano.
+                Cole abaixo o link ou o ID da pasta do Google Drive onde os pareceres e PDFs assinados de {anoAtual} devem ser salvos.
               </p>
             </div>
           </div>

@@ -8,6 +8,7 @@ import type {
   LoteDivisaoPDF,
   ParecerRHRegistro,
   PastaAnualParecer,
+  StatusFluxoParecer,
   TipoParecerRH,
   UsuarioSistema,
   VinculoPastaFuncionario,
@@ -86,6 +87,13 @@ export function getDb(): DatabaseSync {
       doc_id TEXT NOT NULL,
       doc_title TEXT NOT NULL,
       doc_url TEXT NOT NULL,
+      status_fluxo TEXT NOT NULL DEFAULT 'EM_CONFERENCIA',
+      sgad_doc_id INTEGER,
+      pdf_assinado_drive_id TEXT,
+      pdf_assinado_drive_url TEXT,
+      pdf_assinado_nome TEXT,
+      aprovado_em TEXT,
+      assinado_em TEXT,
       emitido_por TEXT NOT NULL,
       criado_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -131,6 +139,25 @@ export function getDb(): DatabaseSync {
 }
 
 function seedInitialData(db: DatabaseSync) {
+  // Migração automática segura de novas colunas em pareceres_rh
+  const cols = (
+    db.prepare(`PRAGMA table_info(pareceres_rh)`).all() as Array<{ name: string }>
+  ).map((c) => c.name);
+
+  const ensureCol = (colName: string, defSql: string) => {
+    if (!cols.includes(colName)) {
+      db.exec(`ALTER TABLE pareceres_rh ADD COLUMN ${colName} ${defSql}`);
+    }
+  };
+
+  ensureCol('status_fluxo', "TEXT NOT NULL DEFAULT 'EM_CONFERENCIA'");
+  ensureCol('sgad_doc_id', 'INTEGER');
+  ensureCol('pdf_assinado_drive_id', 'TEXT');
+  ensureCol('pdf_assinado_drive_url', 'TEXT');
+  ensureCol('pdf_assinado_nome', 'TEXT');
+  ensureCol('aprovado_em', 'TEXT');
+  ensureCol('assinado_em', 'TEXT');
+
   // 1) Usuário inicial (Flavio - Controle Interno)
   const countUsers = db
     .prepare('SELECT COUNT(*) as total FROM users')
@@ -486,39 +513,44 @@ export function registrarParecerRH(dados: {
   return {
     id: Number(result.lastInsertRowid),
     ...dados,
+    statusFluxo: 'EM_CONFERENCIA',
+    sgadDocId: null,
+    pdfAssinadoDriveId: null,
+    pdfAssinadoDriveUrl: null,
+    pdfAssinadoNome: null,
+    aprovadoEm: null,
+    assinadoEm: null,
     criadoEm: new Date().toISOString(),
   };
 }
 
-export function listarPareceresRH(limite = 100): ParecerRHRegistro[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT id, ano, sequencial, numero, tipo, nome_servidor, cpf, cargo, data_extenso,
-              folder_id, doc_id, doc_title, doc_url, emitido_por, criado_em
-       FROM pareceres_rh
-       ORDER BY id DESC
-       LIMIT ?`
-    )
-    .all(limite) as Array<{
-    id: number;
-    ano: number;
-    sequencial: number;
-    numero: string;
-    tipo: TipoParecerRH;
-    nome_servidor: string;
-    cpf: string;
-    cargo: string;
-    data_extenso: string;
-    folder_id: string;
-    doc_id: string;
-    doc_title: string;
-    doc_url: string;
-    emitido_por: string;
-    criado_em: string;
-  }>;
+interface ParecerRowDB {
+  id: number;
+  ano: number;
+  sequencial: number;
+  numero: string;
+  tipo: TipoParecerRH;
+  nome_servidor: string;
+  cpf: string;
+  cargo: string;
+  data_extenso: string;
+  folder_id: string;
+  doc_id: string;
+  doc_title: string;
+  doc_url: string;
+  status_fluxo: StatusFluxoParecer | null;
+  sgad_doc_id: number | null;
+  pdf_assinado_drive_id: string | null;
+  pdf_assinado_drive_url: string | null;
+  pdf_assinado_nome: string | null;
+  aprovado_em: string | null;
+  assinado_em: string | null;
+  emitido_por: string;
+  criado_em: string;
+}
 
-  return rows.map((r) => ({
+function mapParecerRow(r: ParecerRowDB): ParecerRHRegistro {
+  return {
     id: r.id,
     ano: r.ano,
     sequencial: r.sequencial,
@@ -532,9 +564,92 @@ export function listarPareceresRH(limite = 100): ParecerRHRegistro[] {
     docId: r.doc_id,
     docTitle: r.doc_title,
     docUrl: r.doc_url,
+    statusFluxo: r.status_fluxo || 'EM_CONFERENCIA',
+    sgadDocId: r.sgad_doc_id ?? null,
+    pdfAssinadoDriveId: r.pdf_assinado_drive_id ?? null,
+    pdfAssinadoDriveUrl: r.pdf_assinado_drive_url ?? null,
+    pdfAssinadoNome: r.pdf_assinado_nome ?? null,
+    aprovadoEm: r.aprovado_em ?? null,
+    assinadoEm: r.assinado_em ?? null,
     emitidoPor: r.emitido_por,
     criadoEm: r.criado_em,
-  }));
+  };
+}
+
+const SELECT_PARECER_COLS = `
+  SELECT id, ano, sequencial, numero, tipo, nome_servidor, cpf, cargo, data_extenso,
+         folder_id, doc_id, doc_title, doc_url, status_fluxo, sgad_doc_id,
+         pdf_assinado_drive_id, pdf_assinado_drive_url, pdf_assinado_nome,
+         aprovado_em, assinado_em, emitido_por, criado_em
+  FROM pareceres_rh
+`;
+
+export function listarPareceresRH(limite = 100): ParecerRHRegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`${SELECT_PARECER_COLS} ORDER BY id DESC LIMIT ?`)
+    .all(limite) as unknown as ParecerRowDB[];
+  return rows.map(mapParecerRow);
+}
+
+export function obterParecerRHPorId(id: number): ParecerRHRegistro | null {
+  const db = getDb();
+  const row = db
+    .prepare(`${SELECT_PARECER_COLS} WHERE id = ?`)
+    .get(id) as ParecerRowDB | undefined;
+  return row ? mapParecerRow(row) : null;
+}
+
+export function listarPareceresAguardandoAssinatura(): ParecerRHRegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `${SELECT_PARECER_COLS} WHERE status_fluxo = 'AGUARDANDO_ASSINATURA' AND sgad_doc_id IS NOT NULL ORDER BY id ASC`
+    )
+    .all() as unknown as ParecerRowDB[];
+  return rows.map(mapParecerRow);
+}
+
+export function marcarParecerAguardandoAssinatura(
+  id: number,
+  sgadDocId: number
+): ParecerRHRegistro | null {
+  const db = getDb();
+  db.prepare(
+    `UPDATE pareceres_rh
+     SET status_fluxo = 'AGUARDANDO_ASSINATURA',
+         sgad_doc_id = ?,
+         aprovado_em = datetime('now')
+     WHERE id = ?`
+  ).run(sgadDocId, id);
+  return obterParecerRHPorId(id);
+}
+
+export function marcarParecerAssinadoNoDrive(params: {
+  id: number;
+  pdfDriveId: string;
+  pdfDriveUrl: string;
+  pdfNome: string;
+}): ParecerRHRegistro | null {
+  const db = getDb();
+  db.prepare(
+    `UPDATE pareceres_rh
+     SET status_fluxo = 'ASSINADO',
+         pdf_assinado_drive_id = ?,
+         pdf_assinado_drive_url = ?,
+         pdf_assinado_nome = ?,
+         assinado_em = datetime('now')
+     WHERE id = ?`
+  ).run(params.pdfDriveId, params.pdfDriveUrl, params.pdfNome, params.id);
+  return obterParecerRHPorId(params.id);
+}
+
+export function marcarParecerAssinaturaRecusada(id: number): ParecerRHRegistro | null {
+  const db = getDb();
+  db.prepare(
+    `UPDATE pareceres_rh SET status_fluxo = 'RECUSADO' WHERE id = ?`
+  ).run(id);
+  return obterParecerRHPorId(id);
 }
 
 // ======================= VÍNCULOS DE PASTAS DE FUNCIONÁRIOS =======================

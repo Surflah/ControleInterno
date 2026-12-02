@@ -469,6 +469,13 @@ export async function arquivarLoteNoDrive(params: {
         pdfBuffer,
       });
 
+      // Remove o PDF temporário da VPS assim que estiver salvo no Google Drive
+      try {
+        fs.unlinkSync(pdfPath);
+      } catch {
+        // ignora se já removido
+      }
+
       resultados.push({
         itemId: item.itemId,
         nomeServidor: item.nomeOriginal,
@@ -495,6 +502,12 @@ export async function arquivarLoteNoDrive(params: {
   const todosArquivados = resultados.length > 0 && resultados.every((r) => r.status === 'ARQUIVADO');
   if (todosArquivados) {
     lote.arquivadoEm = new Date().toISOString();
+    try {
+      const dir = path.join(process.cwd(), 'data', 'batches', lote.batchId);
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // ignora erro de limpeza de diretório temporário
+    }
   }
   salvarLotePDF(lote);
 
