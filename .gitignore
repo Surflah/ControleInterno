@@ -1,0 +1,29 @@
+# Dependências e Build
+node_modules/
+.next/
+out/
+dist/
+tsconfig.tsbuildinfo
+next-env.d.ts
+
+# Banco de dados, uploads temporários e credenciais Google OAuth2
+data/
+tmp/
+*.db
+*.db-shm
+*.db-wal
+credentials.json
+token.json
+token.pickle
+
+# Variáveis de ambiente
+.env
+.env.*
+!.env.example
+
+# Aplicativo legado local (contém credenciais e ambiente virtual Python)
+divPDF/
+
+# Sistema Operacional
+.DS_Store
+Thumbs.db

@@ -1,0 +1,116 @@
+export type TipoParecerRH = 'NOMEACAO' | 'EXONERACAO';
+
+export type TipoDocumentoPDF = 'HOLERITE' | 'ESPELHO_PONTO';
+
+export interface UsuarioSistema {
+  id: number;
+  username: string;
+  nome: string;
+  cargo: string;
+  ativo: number;
+  criadoEm: string;
+  ultimoLoginEm: string | null;
+}
+
+export interface SessaoUsuario {
+  uid: number;
+  username: string;
+  nome: string;
+  cargo: string;
+}
+
+export interface ParecerRHRegistro {
+  id: number;
+  ano: number;
+  sequencial: number;
+  numero: string; // Ex: "31-2026"
+  tipo: TipoParecerRH;
+  nomeServidor: string;
+  cpf: string;
+  cargo: string;
+  dataExtenso: string;
+  folderId: string;
+  docId: string;
+  docTitle: string;
+  docUrl: string;
+  emitidoPor: string;
+  criadoEm: string;
+}
+
+export interface PastaAnualParecer {
+  ano: number;
+  folderId: string;
+  folderName: string | null;
+  atualizadoPor: string;
+  atualizadoEm: string;
+}
+
+export interface VinculoPastaFuncionario {
+  id: number;
+  nomeNormalizado: string;
+  nomeExibicao: string;
+  matricula: string | null;
+  folderId: string;
+  origem: string;
+  atualizadoEm: string;
+}
+
+export interface ItemDivisaoPDF {
+  itemId: string;
+  matricula: string | null;
+  nomeOriginal: string;
+  nomeSemAcento: string;
+  paginas: number[]; // 1-based page numbers
+  totalPaginas: number;
+  nomeArquivoSugerido: string;
+  isResumoGeral: boolean;
+  statusPasta: 'ENCONTRADA' | 'NAO_ENCONTRADA' | 'IGNORADO';
+  folderIdEncontrado: string | null;
+  folderNomeEncontrado: string | null;
+  origemPasta: string | null; // "Servidores" | "Vereadores" | "Vínculo Salvo"
+}
+
+export interface LoteDivisaoPDF {
+  batchId: string;
+  tipo: TipoDocumentoPDF;
+  nomeArquivoOriginal: string;
+  competencia: string; // "MM-YYYY"
+  totalPaginasOriginais: number;
+  itens: ItemDivisaoPDF[];
+  criadoPor: string;
+  criadoEm: string;
+  arquivadoEm: string | null;
+}
+
+export interface ResultadoArquivamentoItem {
+  itemId: string;
+  nomeServidor: string;
+  nomeArquivo: string;
+  status: 'ARQUIVADO' | 'PENDENTE_PASTA' | 'ERRO';
+  mensagem: string;
+  fileId?: string;
+  fileUrl?: string;
+  pastaMesId?: string;
+  pastaMesUrl?: string;
+  caminhoCompleto?: string;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  usuario: string;
+  modulo: string;
+  acao: string;
+  detalhes: string | null;
+  ip: string | null;
+  criadoEm: string;
+}
+
+export interface ModuloDefinicao {
+  id: string;
+  grupo: 'VISAO_GERAL' | 'RECURSOS_HUMANOS' | 'ARQUIVO_OFICIAL' | 'ADMINISTRACAO';
+  grupoTitulo: string;
+  titulo: string;
+  subtitulo: string;
+  badge?: string;
+  status: 'ATIVO' | 'EM_BREVE';
+}

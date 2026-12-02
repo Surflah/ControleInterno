@@ -1,0 +1,60 @@
+import type { ModuloDefinicao } from './types';
+
+/**
+ * Registro central de módulos do Sistema de Controle Interno.
+ * Para adicionar novos módulos em evoluções futuras, basta registrar aqui
+ * e conectar o componente correspondente no Shell principal.
+ */
+export const MODULOS_CONTROLE_INTERNO: ModuloDefinicao[] = [
+  {
+    id: 'dashboard',
+    grupo: 'VISAO_GERAL',
+    grupoTitulo: 'Visão Geral',
+    titulo: 'Painel de Controle',
+    subtitulo: 'Resumo operacional, indicadores anuais, status do Google Drive e auditoria recente.',
+    status: 'ATIVO',
+  },
+  {
+    id: 'parecer-rh',
+    grupo: 'RECURSOS_HUMANOS',
+    grupoTitulo: 'Recursos Humanos',
+    titulo: 'Pareceres Nomeação / Exoneração',
+    subtitulo: 'Emissão automática numerada por ano no Google Docs a partir de Nome e CPF.',
+    badge: 'RH',
+    status: 'ATIVO',
+  },
+  {
+    id: 'holerites',
+    grupo: 'ARQUIVO_OFICIAL',
+    grupoTitulo: 'Arquivo Oficial',
+    titulo: 'Holerites (Folha de Pagamento)',
+    subtitulo: 'Divisão inteligente multi-página com suporte a acentos e arquivamento nas pastas dos servidores e vereadores.',
+    badge: 'PDF',
+    status: 'ATIVO',
+  },
+  {
+    id: 'espelho-ponto',
+    grupo: 'ARQUIVO_OFICIAL',
+    grupoTitulo: 'Arquivo Oficial',
+    titulo: 'Espelho Ponto',
+    subtitulo: 'Divisão por servidor preservando múltiplas folhas e arquivamento estruturado por ano e mês no Drive.',
+    badge: 'PDF',
+    status: 'ATIVO',
+  },
+  {
+    id: 'anexos-gmail',
+    grupo: 'ARQUIVO_OFICIAL',
+    grupoTitulo: 'Arquivo Oficial',
+    titulo: 'Anexos do Gmail',
+    subtitulo: 'Execução integrada da rotina automática de salvamento de anexos e consulta ao relatório oficial.',
+    status: 'ATIVO',
+  },
+  {
+    id: 'configuracoes',
+    grupo: 'ADMINISTRACAO',
+    grupoTitulo: 'Administração & Segurança',
+    titulo: 'Pastas Drive, Usuários e Auditoria',
+    subtitulo: 'Gestão de pastas anuais, vínculos de pastas de servidores, credenciais de acesso e trilha de auditoria.',
+    status: 'ATIVO',
+  },
+];

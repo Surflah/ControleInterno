@@ -1,0 +1,270 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { MODULOS_CONTROLE_INTERNO } from '@/core/modules-registry';
+import type { SessaoUsuario } from '@/core/types';
+import DashboardModule from '@/components/modules/DashboardModule';
+import ParecerRhModule from '@/components/modules/ParecerRhModule';
+import DivisorPdfModule from '@/components/modules/DivisorPdfModule';
+import GmailModule from '@/components/modules/GmailModule';
+import AdminModule from '@/components/modules/AdminModule';
+
+interface Props {
+  sessaoInicial: SessaoUsuario;
+}
+
+export default function ControleInternoApp({ sessaoInicial }: Props) {
+  const router = useRouter();
+  const [moduloAtivo, setModuloAtivo] = useState<string>('dashboard');
+  const [sidebarAberta, setSidebarAberta] = useState(false);
+  const [googleEmail, setGoogleEmail] = useState<string | null>(null);
+  const [googleConectado, setGoogleConectado] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch('/api/dashboard')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.ok && d.googleStatus) {
+          setGoogleConectado(Boolean(d.googleStatus.conectado));
+          setGoogleEmail(d.googleStatus.email || null);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    router.replace('/login');
+    router.refresh();
+  }
+
+  function navegarPara(id: string) {
+    setModuloAtivo(id);
+    setSidebarAberta(false);
+  }
+
+  const defAtiva =
+    MODULOS_CONTROLE_INTERNO.find((m) => m.id === moduloAtivo) ||
+    MODULOS_CONTROLE_INTERNO[0];
+
+  const grupos = [
+    'VISAO_GERAL',
+    'RECURSOS_HUMANOS',
+    'ARQUIVO_OFICIAL',
+    'ADMINISTRACAO',
+  ] as const;
+
+  return (
+    <div className="app-shell">
+      {sidebarAberta && (
+        <div
+          className="mobile-backdrop"
+          onClick={() => setSidebarAberta(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside className={`sidebar ${sidebarAberta ? 'open' : ''}`}>
+        <div>
+          <div className="sidebar-brand">
+            <img
+              src="/brasao-camara.png"
+              alt="Brasão da Câmara Municipal de Itapoá"
+            />
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
+                  textTransform: 'uppercase',
+                  color: '#34d399',
+                }}
+              >
+                Unidade Operacional
+              </div>
+              <div
+                style={{
+                  fontSize: '1.02rem',
+                  fontWeight: 800,
+                  color: '#f8fafc',
+                  lineHeight: 1.25,
+                }}
+              >
+                Controle Interno
+              </div>
+              <div style={{ fontSize: '0.73rem', color: '#94a3b8' }}>
+                Câmara Municipal de Itapoá
+              </div>
+            </div>
+          </div>
+
+          <nav aria-label="Módulos do Controle Interno">
+            {grupos.map((grupoKey) => {
+              const itens = MODULOS_CONTROLE_INTERNO.filter(
+                (m) => m.grupo === grupoKey
+              );
+              if (itens.length === 0) return null;
+              return (
+                <div key={grupoKey}>
+                  <div className="sidebar-group-label">
+                    {itens[0].grupoTitulo}
+                  </div>
+                  {itens.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`nav-item ${moduloAtivo === item.id ? 'active' : ''}`}
+                      onClick={() => navegarPara(item.id)}
+                    >
+                      <span>{item.titulo}</span>
+                      {item.badge && <span className="nav-pill">{item.badge}</span>}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div
+          style={{
+            marginTop: '20px',
+            padding: '14px',
+            borderRadius: '14px',
+            background: 'var(--bg-sidebar-card)',
+            border: '1px solid rgba(148, 163, 184, 0.14)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span
+              style={{
+                width: '8px',
+                height: '8px',
+                borderRadius: '50%',
+                background:
+                  googleConectado === false
+                    ? '#ef4444'
+                    : googleConectado
+                      ? '#10b981'
+                      : '#f59e0b',
+                boxShadow: googleConectado ? '0 0 8px #10b981' : 'none',
+                flexShrink: 0,
+              }}
+            />
+            <span
+              style={{
+                fontSize: '0.74rem',
+                color: '#cbd5e1',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={googleEmail || 'Google Drive OAuth2'}
+            >
+              {googleEmail || 'Google Drive conectado'}
+            </span>
+          </div>
+
+          <div
+            style={{
+              paddingTop: '10px',
+              borderTop: '1px solid rgba(148, 163, 184, 0.14)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  color: '#f8fafc',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {sessaoInicial.nome}
+              </div>
+              <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                @{sessaoInicial.username}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '8px',
+                border: '1px solid rgba(248, 113, 113, 0.35)',
+                background: 'rgba(239, 68, 68, 0.12)',
+                color: '#fca5a5',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Sair
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div className="main-area">
+        <header className="topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm mobile-menu-btn"
+              onClick={() => setSidebarAberta(true)}
+              aria-label="Abrir menu de módulos"
+            >
+              ☰ Menu
+            </button>
+            <div>
+              <h1 style={{ fontSize: '1.24rem', fontWeight: 800, color: '#0f172a' }}>
+                {defAtiva.titulo}
+              </h1>
+              <p style={{ fontSize: '0.84rem', color: '#64748b' }}>
+                {defAtiva.subtitulo}
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <a
+              href="https://sistemas.camaraitapoa.sc.gov.br"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary btn-sm"
+            >
+              Portal de Sistemas ↗
+            </a>
+          </div>
+        </header>
+
+        <main className="content-wrap">
+          {moduloAtivo === 'dashboard' && (
+            <DashboardModule onSelectModule={navegarPara} />
+          )}
+          {moduloAtivo === 'parecer-rh' && <ParecerRhModule />}
+          {moduloAtivo === 'holerites' && (
+            <DivisorPdfModule key="HOLERITE" tipo="HOLERITE" />
+          )}
+          {moduloAtivo === 'espelho-ponto' && (
+            <DivisorPdfModule key="ESPELHO_PONTO" tipo="ESPELHO_PONTO" />
+          )}
+          {moduloAtivo === 'anexos-gmail' && <GmailModule />}
+          {moduloAtivo === 'configuracoes' && <AdminModule />}
+        </main>
+      </div>
+    </div>
+  );
+}

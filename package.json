@@ -1,0 +1,30 @@
+{
+  "name": "controle-interno-camara-itapoa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sistema Web da Unidade de Controle Interno (UCI) — Câmara Municipal de Itapoá-SC",
+  "scripts": {
+    "dev": "next dev --port 3009",
+    "build": "next build",
+    "start": "next start --port 3009",
+    "admin:senha": "tsx scripts/set-admin-password.ts"
+  },
+  "dependencies": {
+    "googleapis": "^148.0.0",
+    "jose": "^6.0.10",
+    "jszip": "^3.10.1",
+    "next": "^15.2.1",
+    "pdf-lib": "^1.17.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "unpdf": "^1.0.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.8",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

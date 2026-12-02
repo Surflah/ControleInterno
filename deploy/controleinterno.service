@@ -1,0 +1,17 @@
+[Unit]
+Description=Controle Interno (UCI) - Camara Municipal de Itapoa
+After=network.target
+
+[Service]
+Type=simple
+User=ticamitp
+WorkingDirectory=/var/www/controleinterno
+Environment=NODE_ENV=production
+Environment=PORT=3009
+EnvironmentFile=-/var/www/controleinterno/.env
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
