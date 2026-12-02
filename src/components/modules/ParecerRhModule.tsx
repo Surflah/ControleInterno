@@ -46,6 +46,13 @@ export default function ParecerRhModule() {
   const [linkPastaAno, setLinkPastaAno] = useState('');
   const [reenviarAposPasta, setReenviarAposPasta] = useState(false);
 
+  // Modal nativo <dialog> caso a senha do Itapoá Sign seja solicitada em contingência
+  const dialogSgadSenhaRef = useRef<HTMLDialogElement | null>(null);
+  const [parecerPendenteSgadId, setParecerPendenteSgadId] = useState<number | null>(null);
+  const [novaSenhaSgad, setNovaSenhaSgad] = useState('');
+  const [mostrarSenhaSgad, setMostrarSenhaSgad] = useState(false);
+  const [erroModalSgad, setErroModalSgad] = useState<string | null>(null);
+
   const aplicarEstadoServidor = useCallback((data: Record<string, unknown>) => {
     if (typeof data.anoAtual === 'number') setAnoAtual(data.anoAtual);
     if (typeof data.dataHojeExtenso === 'string') setDataExtenso(data.dataHojeExtenso);
@@ -173,8 +180,9 @@ export default function ParecerRhModule() {
     }
   }
 
-  async function handleAprovarParecer(parecerId: number) {
+  async function handleAprovarParecer(parecerId: number, senhaSgadInformada?: string) {
     setErro(null);
+    setErroModalSgad(null);
     setAprovandoId(parecerId);
     try {
       const res = await fetch('/api/rh/pareceres', {
@@ -183,13 +191,29 @@ export default function ParecerRhModule() {
         body: JSON.stringify({
           action: 'APROVAR_PARECER',
           parecerId,
+          novaSenhaSgad: senhaSgadInformada || undefined,
         }),
       });
       const data = await res.json();
+
+      if (res.status === 428 && data.code === 'SGAD_AUTH_REQUIRED') {
+        setParecerPendenteSgadId(parecerId);
+        if (senhaSgadInformada) {
+          setErroModalSgad('Senha incorreta no Itapoá Sign. Confira e tente novamente.');
+        } else {
+          setNovaSenhaSgad('');
+          dialogSgadSenhaRef.current?.showModal();
+        }
+        return;
+      }
+
       if (!res.ok || !data.ok) {
         setErro(data.error || 'Erro ao aprovar parecer e enviar para assinatura.');
         return;
       }
+
+      dialogSgadSenhaRef.current?.close();
+      setNovaSenhaSgad('');
       aplicarEstadoServidor(data);
       setParecerEmDestaqueId(parecerId);
     } catch {
@@ -859,6 +883,96 @@ export default function ParecerRhModule() {
               </button>
               <button type="submit" className="btn btn-primary" disabled={enviando}>
                 {reenviarAposPasta ? 'Salvar Pasta e Emitir Parecer' : 'Salvar Pasta do Ano'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+
+      {/* Modal Nativo <dialog> de Contingência da Senha do Itapoá Sign */}
+      <dialog ref={dialogSgadSenhaRef} aria-labelledby="titulo-modal-sgad-senha">
+        <div className="dialog-body">
+          <div className="dialog-header">
+            <div>
+              <h1 id="titulo-modal-sgad-senha" className="dialog-title">
+                Senha do Itapoá Sign Atualizada
+              </h1>
+              <p style={{ fontSize: '0.84rem', color: '#64748b', marginTop: '4px' }}>
+                Digite sua nova senha do <strong>Itapoá Sign</strong> (flavio@camaraitapoa.sc.gov.br). Ela será validada e salva com segurança para os próximos envios.
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!parecerPendenteSgadId || !novaSenhaSgad.trim()) return;
+              await handleAprovarParecer(parecerPendenteSgadId, novaSenhaSgad);
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
+          >
+            <div className="field">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label htmlFor="input-senha-sgad">Nova Senha no Itapoá Sign</label>
+                <button
+                  type="button"
+                  onClick={() => setMostrarSenhaSgad((v) => !v)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#0284c7',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {mostrarSenhaSgad ? 'Ocultar' : 'Mostrar'}
+                </button>
+              </div>
+              <input
+                id="input-senha-sgad"
+                type={mostrarSenhaSgad ? 'text' : 'password'}
+                className="input"
+                placeholder="Digite sua senha atual do Itapoá Sign"
+                autoComplete="current-password"
+                required
+                autoFocus
+                value={novaSenhaSgad}
+                onChange={(e) => setNovaSenhaSgad(e.target.value)}
+              />
+            </div>
+
+            {erroModalSgad && (
+              <div
+                role="alert"
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: '0.83rem',
+                  fontWeight: 600,
+                }}
+              >
+                Erro: {erroModalSgad}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => dialogSgadSenhaRef.current?.close()}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={aprovandoId !== null}
+              >
+                {aprovandoId !== null ? 'Validando e Aprovando...' : 'Salvar Senha e Aprovar'}
               </button>
             </div>
           </form>

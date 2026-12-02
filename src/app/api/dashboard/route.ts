@@ -7,7 +7,10 @@ import {
   obterPastaAnoParecer,
   obterUltimoSequencialAno,
 } from '@/services/db';
-import { verificarConexaoGoogle } from '@/services/google-drive';
+import {
+  obterResumoCompetenciasDrive,
+  verificarConexaoGoogle,
+} from '@/services/google-drive';
 import { formatarNumeroParecer, obterDataAtualPartesSP } from '@/lib/text-utils';
 
 export async function GET() {
@@ -17,7 +20,11 @@ export async function GET() {
     const ultimoSeq = obterUltimoSequencialAno(hoje.ano);
     const proximoNumeroParecer = formatarNumeroParecer(ultimoSeq + 1, hoje.ano);
     const pastaAno = obterPastaAnoParecer(hoje.ano);
-    const googleStatus = await verificarConexaoGoogle();
+
+    const [googleStatus, competenciasEnvio] = await Promise.all([
+      verificarConexaoGoogle(),
+      obterResumoCompetenciasDrive({ forcarRefresh: false }),
+    ]);
 
     return NextResponse.json({
       ok: true,
@@ -29,6 +36,7 @@ export async function GET() {
       pastaAnoConfigurada: Boolean(pastaAno?.folderId),
       pastaAno,
       googleStatus,
+      competenciasEnvio,
       pareceresRecentes: listarPareceresRH(10),
       lotesRecentes: listarLotesPDFRecentes(10),
       auditoriaRecente: listarAuditLogs(15),

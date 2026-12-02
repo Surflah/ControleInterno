@@ -17,6 +17,7 @@ interface Props {
 export default function ControleInternoApp({ sessaoInicial }: Props) {
   const router = useRouter();
   const [moduloAtivo, setModuloAtivo] = useState<string>('dashboard');
+  const [competenciaInicialPdf, setCompetenciaInicialPdf] = useState<string>('');
   const [sidebarAberta, setSidebarAberta] = useState(false);
   const [googleEmail, setGoogleEmail] = useState<string | null>(null);
   const [googleConectado, setGoogleConectado] = useState<boolean | null>(null);
@@ -39,7 +40,12 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
     router.refresh();
   }
 
-  function navegarPara(id: string) {
+  function navegarPara(id: string, competenciaSugerida?: string) {
+    if (competenciaSugerida) {
+      setCompetenciaInicialPdf(competenciaSugerida);
+    } else if (id !== moduloAtivo) {
+      setCompetenciaInicialPdf('');
+    }
     setModuloAtivo(id);
     setSidebarAberta(false);
   }
@@ -256,10 +262,18 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
           )}
           {moduloAtivo === 'parecer-rh' && <ParecerRhModule />}
           {moduloAtivo === 'holerites' && (
-            <DivisorPdfModule key="HOLERITE" tipo="HOLERITE" />
+            <DivisorPdfModule
+              key={`HOLERITE-${competenciaInicialPdf}`}
+              tipo="HOLERITE"
+              competenciaInicial={competenciaInicialPdf}
+            />
           )}
           {moduloAtivo === 'espelho-ponto' && (
-            <DivisorPdfModule key="ESPELHO_PONTO" tipo="ESPELHO_PONTO" />
+            <DivisorPdfModule
+              key={`ESPELHO_PONTO-${competenciaInicialPdf}`}
+              tipo="ESPELHO_PONTO"
+              competenciaInicial={competenciaInicialPdf}
+            />
           )}
           {moduloAtivo === 'anexos-gmail' && <GmailModule />}
           {moduloAtivo === 'configuracoes' && <AdminModule />}

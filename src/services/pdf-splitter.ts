@@ -13,6 +13,7 @@ import {
   arquivarPdfFuncionarioNoDrive,
   carregarIndicePastasFuncionariosDrive,
   criarPastaFuncionarioNoDrive,
+  escanearCompetenciasNoDrive,
   validarPastaDrive,
 } from '@/services/google-drive';
 import {
@@ -510,6 +511,11 @@ export async function arquivarLoteNoDrive(params: {
     }
   }
   salvarLotePDF(lote);
+
+  // Atualiza imediatamente o status mensal de envio no cache SQLite
+  if (resultados.some((r) => r.status === 'ARQUIVADO')) {
+    await escanearCompetenciasNoDrive([lote.competencia]).catch(() => {});
+  }
 
   return { lote, resultados };
 }

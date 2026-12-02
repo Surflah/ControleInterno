@@ -1,12 +1,32 @@
+import { randomUUID } from 'node:crypto';
+import { SignJWT } from 'jose';
+import { obterSegredoInterno, salvarSegredoInterno } from '@/services/db';
+
 /**
  * Integração direta (em memória, zero arquivo em disco) com o sistema de assinatura digital
  * Itapoá Sign (SGAD) hospedado na mesma VPS (http://127.0.0.1:8001 / itapoasign.camaraitapoa.sc.gov.br).
+ *
+ * Autenticação em 2 camadas:
+ * 1) Sem senha (preferencial na VPS): gera token JWT SimpleJWT interno assinado com SGAD_INTERNAL_SIGNING_KEY,
+ *    funcionando continuamente mesmo que o usuário troque sua senha pessoal no Itapoá Sign.
+ * 2) Fallback com senha + modal interativo: caso a chave interna não esteja presente ou seja recusada (401),
+ *    tenta a senha salva e, se inválida, lança SgadAuthRequiredError para abrir o modal pedindo a nova senha.
  */
+
+export class SgadAuthRequiredError extends Error {
+  constructor(
+    message = 'A autenticação no Itapoá Sign falhou (a senha pode ter sido alterada). Informe sua senha atual do Itapoá Sign para continuar.'
+  ) {
+    super(message);
+    this.name = 'SgadAuthRequiredError';
+  }
+}
 
 interface TokenCache {
   access: string;
-  refresh: string;
+  refresh?: string;
   expiresAtMs: number;
+  mode: 'internal_jwt' | 'password';
 }
 
 let cachedJwt: TokenCache | null = null;
@@ -26,75 +46,116 @@ function getSgadHeaders(extra?: Record<string, string>): Record<string, string> 
     process.env.SGAD_HOST_HEADER || 'itapoasign.camaraitapoa.sc.gov.br';
   const base = getSgadBaseUrl();
   const headers: Record<string, string> = { ...(extra || {}) };
-  // Quando acessamos via loopback 127.0.0.1:8001, enviamos Host permitido no ALLOWED_HOSTS do Django
   if (base.includes('127.0.0.1') || base.includes('localhost')) {
     headers['Host'] = hostHeader;
   }
   return headers;
 }
 
-async function obterAccessTokenSGAD(forceLogin = false): Promise<string> {
-  const now = Date.now();
-  if (!forceLogin && cachedJwt && cachedJwt.expiresAtMs > now + 60_000) {
-    return cachedJwt.access;
-  }
+async function gerarTokenInternoSemSenha(): Promise<string | null> {
+  const signingKey = process.env.SGAD_INTERNAL_SIGNING_KEY;
+  if (!signingKey) return null;
 
+  const djangoUserId = String(process.env.SGAD_DJANGO_USER_ID || '2');
+  const secretBytes = new TextEncoder().encode(signingKey);
+
+  return new SignJWT({
+    token_type: 'access',
+    jti: randomUUID().replace(/-/g, ''),
+    user_id: djangoUserId,
+  })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setIssuedAt()
+    .setExpirationTime('2h')
+    .sign(secretBytes);
+}
+
+async function autenticarComSenhaSGAD(passwordToUse: string): Promise<TokenCache> {
   const baseUrl = getSgadBaseUrl();
   const username =
     process.env.SGAD_USERNAME || 'flavio@camaraitapoa.sc.gov.br';
-  const password = process.env.SGAD_PASSWORD || '';
-
-  if (!password) {
-    throw new Error(
-      'Credencial de integração do Itapoá Sign (SGAD_PASSWORD) não configurada no servidor.'
-    );
-  }
-
-  // Tenta refresh se existir
-  if (!forceLogin && cachedJwt?.refresh) {
-    try {
-      const refRes = await fetch(`${baseUrl}/api/token/refresh/`, {
-        method: 'POST',
-        headers: getSgadHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ refresh: cachedJwt.refresh }),
-      });
-      if (refRes.ok) {
-        const refData = (await refRes.json()) as {
-          access: string;
-          refresh?: string;
-        };
-        cachedJwt = {
-          access: refData.access,
-          refresh: refData.refresh || cachedJwt.refresh,
-          expiresAtMs: now + 50 * 60 * 1000,
-        };
-        return cachedJwt.access;
-      }
-    } catch {
-      // prossegue para login completo
-    }
-  }
 
   const res = await fetch(`${baseUrl}/api/token/`, {
     method: 'POST',
     headers: getSgadHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password: passwordToUse }),
   });
+
+  if (res.status === 401 || res.status === 400) {
+    throw new SgadAuthRequiredError();
+  }
 
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
     throw new Error(
-      `Falha ao autenticar no Itapoá Sign (HTTP ${res.status}): ${txt.slice(0, 200)}`
+      `Falha ao comunicar com Itapoá Sign (HTTP ${res.status}): ${txt.slice(0, 200)}`
     );
   }
 
-  const data = (await res.json()) as { access: string; refresh: string };
-  cachedJwt = {
+  const data = (await res.json()) as { access: string; refresh?: string };
+  return {
     access: data.access,
     refresh: data.refresh,
-    expiresAtMs: now + 50 * 60 * 1000,
+    expiresAtMs: Date.now() + 50 * 60 * 1000,
+    mode: 'password',
   };
-  return cachedJwt.access;
+}
+
+export async function validarESalvarNovaSenhaSGAD(novaSenha: string): Promise<void> {
+  const limpa = novaSenha.trim();
+  if (!limpa) {
+    throw new SgadAuthRequiredError('Digite a senha atual do Itapoá Sign.');
+  }
+  const tokenData = await autenticarComSenhaSGAD(limpa);
+  salvarSegredoInterno('SGAD_SAVED_PASSWORD', limpa);
+  cachedJwt = tokenData;
+}
+
+async function obterAccessTokenSGAD(
+  forcePasswordFallback = false
+): Promise<string> {
+  const now = Date.now();
+  if (
+    !forcePasswordFallback &&
+    cachedJwt &&
+    cachedJwt.expiresAtMs > now + 60_000
+  ) {
+    return cachedJwt.access;
+  }
+
+  // Camada 1: Token interno assinado sem depender da senha pessoal do usuário
+  if (!forcePasswordFallback) {
+    const internalToken = await gerarTokenInternoSemSenha();
+    if (internalToken) {
+      cachedJwt = {
+        access: internalToken,
+        expiresAtMs: now + 90 * 60 * 1000,
+        mode: 'internal_jwt',
+      };
+      return internalToken;
+    }
+  }
+
+  // Camada 2: Senha salva no banco (se informada anteriormente no modal) ou senha inicial do .env
+  const savedPass = obterSegredoInterno('SGAD_SAVED_PASSWORD');
+  const envPass = process.env.SGAD_PASSWORD || '';
+  const candidates = [savedPass, envPass].filter(
+    (v): v is string => Boolean(v && v.length > 0)
+  );
+
+  for (const pass of candidates) {
+    try {
+      const tk = await autenticarComSenhaSGAD(pass);
+      cachedJwt = tk;
+      return tk.access;
+    } catch (err) {
+      if (!(err instanceof SgadAuthRequiredError)) {
+        throw err;
+      }
+    }
+  }
+
+  throw new SgadAuthRequiredError();
 }
 
 async function sgadFetch(
@@ -114,6 +175,8 @@ async function sgadFetch(
   });
 
   if (res.status === 401) {
+    // Se o token em cache ou a chave interna foi recusado (401), tenta fallback de senha ou solicita no modal
+    cachedJwt = null;
     token = await obterAccessTokenSGAD(true);
     res = await fetch(fullUrl, {
       ...init,
@@ -122,6 +185,11 @@ async function sgadFetch(
         Authorization: `Bearer ${token}`,
       }),
     });
+
+    if (res.status === 401) {
+      cachedJwt = null;
+      throw new SgadAuthRequiredError();
+    }
   }
 
   return res;
@@ -144,7 +212,6 @@ async function resolverDestinatarioFlavioEArea(): Promise<{
     };
   }
 
-  // Busca dinâmica de "Flavio de Souza Ferreira" e área "Controle Interno" no SGAD
   const [usersRes, areasRes] = await Promise.all([
     sgadFetch('/api/usuarios/?search=Flavio'),
     sgadFetch('/api/areas/'),
@@ -208,27 +275,45 @@ export async function criarPedidoAssinaturaFlavioSGAD(params: {
   const { assinanteId, areaId, empresaId } =
     await resolverDestinatarioFlavioEArea();
 
-  const formData = new FormData();
-  formData.append('descricao', params.descricao);
-  formData.append('data_recebido', new Date().toISOString());
-  formData.append('area_envio', String(areaId));
-  formData.append(
-    'pedidos_assinatura',
-    JSON.stringify([{ assinante_id: assinanteId }])
-  );
-  if (empresaId) {
-    formData.append('empresa', String(empresaId));
-  }
+  const montarFormData = () => {
+    const formData = new FormData();
+    formData.append('descricao', params.descricao);
+    formData.append('data_recebido', new Date().toISOString());
+    formData.append('area_envio', String(areaId));
+    formData.append(
+      'pedidos_assinatura',
+      JSON.stringify([{ assinante_id: assinanteId }])
+    );
+    if (empresaId) {
+      formData.append('empresa', String(empresaId));
+    }
+    const pdfBlob = new Blob([new Uint8Array(params.pdfBuffer)], {
+      type: 'application/pdf',
+    });
+    formData.append('caminho_pdf_original', pdfBlob, params.nomeArquivoPdf);
+    return formData;
+  };
 
-  const pdfBlob = new Blob([new Uint8Array(params.pdfBuffer)], {
-    type: 'application/pdf',
-  });
-  formData.append('caminho_pdf_original', pdfBlob, params.nomeArquivoPdf);
-
-  const res = await sgadFetch('/api/documentos/', {
+  let token = await obterAccessTokenSGAD(false);
+  let res = await fetch(`${getSgadBaseUrl()}/api/documentos/`, {
     method: 'POST',
-    body: formData,
+    headers: getSgadHeaders({ Authorization: `Bearer ${token}` }),
+    body: montarFormData(),
   });
+
+  if (res.status === 401) {
+    cachedJwt = null;
+    token = await obterAccessTokenSGAD(true);
+    res = await fetch(`${getSgadBaseUrl()}/api/documentos/`, {
+      method: 'POST',
+      headers: getSgadHeaders({ Authorization: `Bearer ${token}` }),
+      body: montarFormData(),
+    });
+    if (res.status === 401) {
+      cachedJwt = null;
+      throw new SgadAuthRequiredError();
+    }
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -295,7 +380,6 @@ export async function consultarDocumentoSGAD(
 export async function baixarPdfAssinadoDoSGAD(
   caminhoPdfAtual: string
 ): Promise<Buffer> {
-  // Converte URL de mídia retornada pelo Django para download via Nginx público ou rota local
   let mediaUrl = caminhoPdfAtual;
   const publicBase = getSgadPublicUrl();
 

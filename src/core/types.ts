@@ -108,6 +108,18 @@ export interface ResultadoArquivamentoItem {
   caminhoCompleto?: string;
 }
 
+export interface CompetenciaEnvioStatus {
+  competencia: string; // "MM-YYYY"
+  mesAnoExibicao: string; // "11/2026"
+  nomeMesAno: string; // "Novembro/2026"
+  isMesAtual: boolean;
+  qtdHolerites: number;
+  qtdEspelhos: number;
+  holeritesEnviados: boolean;
+  espelhosEnviados: boolean;
+  verificadoEm: string | null;
+}
+
 export interface AuditLogEntry {
   id: number;
   usuario: string;

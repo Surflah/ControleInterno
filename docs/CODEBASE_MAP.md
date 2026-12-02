@@ -36,8 +36,9 @@ Mapa arquitetural enxuto para navegação rápida com economia de tokens (`token
     │   ├── page.tsx                          # Entrada autenticada do painel
     │   └── api/
     │       ├── auth/{login,logout,me}/       # Autenticação e sessão
-    │       ├── dashboard/                    # Indicadores iniciais e status OAuth2
+    │       ├── dashboard/                    # Indicadores iniciais, status OAuth2 e painel mensal de competências no Drive
     │       ├── rh/pareceres/                 # GET estado/histórico | POST emitir, aprovar p/ assinatura e sincronizar | /download (stream do Drive)
+    │       ├── arquivo/competencias/         # GET/POST conferência de competências enviadas/pendentes no Google Drive
     │       ├── arquivo/pdf/{dividir,pasta,arquivar,download}/ # Fluxo completo de Holerites e Espelho Ponto
     │       ├── arquivo/gmail/                # Disparo da rotina de anexos do Gmail
     │       └── admin/                        # Pastas anuais, vínculos de servidores, usuários/senhas e auditoria

@@ -131,6 +131,13 @@ export function getDb(): DatabaseSync {
       ip TEXT,
       criado_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS competencias_status (
+      competencia TEXT PRIMARY KEY,
+      qtd_holerites INTEGER NOT NULL DEFAULT 0,
+      qtd_espelhos INTEGER NOT NULL DEFAULT 0,
+      verificado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   seedInitialData(db);
@@ -350,6 +357,23 @@ export function salvarSetting(chave: string, valor: string): void {
   ).run(chave, valor.trim());
 }
 
+export function obterSegredoInterno(chave: string): string | null {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT valor FROM settings WHERE chave = ?')
+    .get(chave) as { valor: string } | undefined;
+  return row?.valor || null;
+}
+
+export function salvarSegredoInterno(chave: string, valor: string): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO settings (chave, valor, atualizado_em)
+     VALUES (?, ?, datetime('now'))
+     ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = datetime('now')`
+  ).run(chave, valor);
+}
+
 export function obterTodasSettings(): Record<string, string> {
   const db = getDb();
   const rows = db
@@ -357,6 +381,7 @@ export function obterTodasSettings(): Record<string, string> {
     .all() as Array<{ chave: string; valor: string }>;
   const map: Record<string, string> = { ...DEFAULT_CONFIG };
   for (const r of rows) {
+    if (r.chave === 'SGAD_SAVED_PASSWORD') continue;
     map[r.chave] = r.valor;
   }
   return map;
@@ -857,4 +882,63 @@ export function listarAuditLogs(limite = 60): AuditLogEntry[] {
     ip: r.ip,
     criadoEm: r.criado_em,
   }));
+}
+
+// ======================= CONTROLE MENSAL DE ENVIOS (HOLERITE & PONTO) =======================
+
+export interface CompetenciaCacheRow {
+  competencia: string;
+  qtdHolerites: number;
+  qtdEspelhos: number;
+  verificadoEm: string;
+}
+
+export function obterStatusCompetenciasDB(
+  competencias: string[]
+): Map<string, CompetenciaCacheRow> {
+  const db = getDb();
+  const map = new Map<string, CompetenciaCacheRow>();
+  if (competencias.length === 0) return map;
+
+  const placeholders = competencias.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT competencia, qtd_holerites, qtd_espelhos, verificado_em
+       FROM competencias_status
+       WHERE competencia IN (${placeholders})`
+    )
+    .all(...competencias) as Array<{
+    competencia: string;
+    qtd_holerites: number;
+    qtd_espelhos: number;
+    verificado_em: string;
+  }>;
+
+  for (const r of rows) {
+    map.set(r.competencia, {
+      competencia: r.competencia,
+      qtdHolerites: r.qtd_holerites,
+      qtdEspelhos: r.qtd_espelhos,
+      verificadoEm: r.verificado_em,
+    });
+  }
+  return map;
+}
+
+export function salvarStatusCompetenciasDB(
+  dados: Array<{ competencia: string; qtdHolerites: number; qtdEspelhos: number }>
+): void {
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT INTO competencias_status (competencia, qtd_holerites, qtd_espelhos, verificado_em)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(competencia) DO UPDATE SET
+       qtd_holerites = excluded.qtd_holerites,
+       qtd_espelhos = excluded.qtd_espelhos,
+       verificado_em = excluded.verificado_em`
+  );
+  for (const item of dados) {
+    stmt.run(item.competencia, item.qtdHolerites, item.qtdEspelhos, nowIso);
+  }
 }

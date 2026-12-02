@@ -7,6 +7,10 @@ import {
   PastaAnoNaoConfiguradaError,
   sincronizarAssinaturasPendentesPareceres,
 } from '@/services/parecer-rh';
+import {
+  SgadAuthRequiredError,
+  validarESalvarNovaSenhaSGAD,
+} from '@/services/itapoa-sign';
 import { extrairIdPastaDrive } from '@/lib/text-utils';
 import { validarPastaDrive } from '@/services/google-drive';
 import { definirSequencialAnoForcado, salvarPastaAnoParecer } from '@/services/db';
@@ -39,6 +43,10 @@ export async function POST(req: NextRequest) {
           { ok: false, error: 'ID do parecer inválido.' },
           { status: 400 }
         );
+      }
+
+      if (body.novaSenhaSgad) {
+        await validarESalvarNovaSenhaSGAD(String(body.novaSenhaSgad));
       }
 
       const { parecer, sgadWebUrl } = await aprovarParecerParaAssinatura({
@@ -152,6 +160,16 @@ export async function POST(req: NextRequest) {
           ok: false,
           code: 'YEAR_FOLDER_REQUIRED',
           ano: err.ano,
+          error: err.message,
+        },
+        { status: 428 }
+      );
+    }
+    if (err instanceof SgadAuthRequiredError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'SGAD_AUTH_REQUIRED',
           error: err.message,
         },
         { status: 428 }

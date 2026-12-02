@@ -3,8 +3,13 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { google, drive_v3, docs_v1 } from 'googleapis';
 import type { OAuth2Client } from 'google-auth-library';
-import { normalizarNomeChave } from '@/lib/text-utils';
-import { obterSetting } from '@/services/db';
+import { normalizarNomeChave, obterDataAtualPartesSP } from '@/lib/text-utils';
+import {
+  obterSetting,
+  obterStatusCompetenciasDB,
+  salvarStatusCompetenciasDB,
+} from '@/services/db';
+import type { CompetenciaEnvioStatus } from '@/core/types';
 
 function resolveDataFile(envVar: string | undefined, fallbackRel: string): string {
   const target = envVar || fallbackRel;
@@ -603,6 +608,200 @@ export async function baixarArquivoDriveBuffer(fileId: string): Promise<Buffer> 
     )
   );
   return Buffer.from(res.data as ArrayBuffer);
+}
+
+const NOMES_MESES_CURTOS = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+];
+
+const NOMES_MESES_LONGOS = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+export function gerarUltimasCompetencias(qtdMeses = 7): Array<{
+  competencia: string;
+  mesAnoExibicao: string;
+  nomeMesAno: string;
+  isMesAtual: boolean;
+}> {
+  const hoje = obterDataAtualPartesSP();
+  const lista: Array<{
+    competencia: string;
+    mesAnoExibicao: string;
+    nomeMesAno: string;
+    isMesAtual: boolean;
+  }> = [];
+
+  for (let offset = qtdMeses - 1; offset >= 0; offset--) {
+    let m = hoje.mes - offset;
+    let a = hoje.ano;
+    while (m <= 0) {
+      m += 12;
+      a -= 1;
+    }
+    const mm = String(m).padStart(2, '0');
+    lista.push({
+      competencia: `${mm}-${a}`,
+      mesAnoExibicao: `${NOMES_MESES_CURTOS[m - 1]}/${a}`,
+      nomeMesAno: `${NOMES_MESES_LONGOS[m - 1]}/${a}`,
+      isMesAtual: offset === 0,
+    });
+  }
+  return lista;
+}
+
+let refreshCompetenciasEmAndamento = false;
+
+export async function escanearCompetenciasNoDrive(
+  competencias: string[]
+): Promise<void> {
+  if (competencias.length === 0) return;
+  const drive = await getDriveClient();
+
+  const nameFilter = competencias
+    .map((c) => `name = '${c.replace(/'/g, '')}'`)
+    .join(' or ');
+
+  const pastasMes: Array<{ id: string; name: string }> = [];
+  let pageTokenFolders: string | undefined = undefined;
+  do {
+    const fRes: { data: drive_v3.Schema$FileList } = await drive.files.list({
+      q: `mimeType = 'application/vnd.google-apps.folder' and trashed = false and (${nameFilter})`,
+      fields: 'nextPageToken, files(id, name)',
+      pageSize: 1000,
+      pageToken: pageTokenFolders,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    });
+    for (const f of fRes.data.files || []) {
+      if (f.id && f.name) {
+        pastasMes.push({ id: f.id, name: f.name });
+      }
+    }
+    pageTokenFolders = fRes.data.nextPageToken || undefined;
+  } while (pageTokenFolders);
+
+  const folderToComp = new Map<string, string>();
+  for (const p of pastasMes) {
+    folderToComp.set(p.id, p.name);
+  }
+
+  const contagem = new Map<string, { hol: number; esp: number }>();
+  for (const c of competencias) {
+    contagem.set(c, { hol: 0, esp: 0 });
+  }
+
+  const allFolderIds = pastasMes.map((p) => p.id);
+  for (let i = 0; i < allFolderIds.length; i += 45) {
+    const chunk = allFolderIds.slice(i, i + 45);
+    const parentQuery = chunk.map((id) => `'${id}' in parents`).join(' or ');
+    let pt: string | undefined = undefined;
+    do {
+      const r: { data: drive_v3.Schema$FileList } = await drive.files.list({
+        q: `(${parentQuery}) and mimeType = 'application/pdf' and trashed = false`,
+        fields: 'nextPageToken, files(name, parents)',
+        pageSize: 1000,
+        pageToken: pt,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+      });
+      for (const file of r.data.files || []) {
+        const pid = file.parents?.[0];
+        const comp = pid ? folderToComp.get(pid) : undefined;
+        if (!comp || !contagem.has(comp)) continue;
+        const nomeLower = (file.name || '').toLowerCase();
+        if (nomeLower.includes('espelho ponto')) {
+          contagem.get(comp)!.esp += 1;
+        } else {
+          contagem.get(comp)!.hol += 1;
+        }
+      }
+      pt = r.data.nextPageToken || undefined;
+    } while (pt);
+  }
+
+  salvarStatusCompetenciasDB(
+    competencias.map((c) => ({
+      competencia: c,
+      qtdHolerites: contagem.get(c)?.hol || 0,
+      qtdEspelhos: contagem.get(c)?.esp || 0,
+    }))
+  );
+}
+
+export async function obterResumoCompetenciasDrive(params?: {
+  qtdMeses?: number;
+  forcarRefresh?: boolean;
+}): Promise<CompetenciaEnvioStatus[]> {
+  const metas = gerarUltimasCompetencias(params?.qtdMeses || 7);
+  const codigos = metas.map((m) => m.competencia);
+
+  let cache = obterStatusCompetenciasDB(codigos);
+  const faltandoAlgum = codigos.some((c) => !cache.has(c));
+
+  if (params?.forcarRefresh || faltandoAlgum) {
+    try {
+      await escanearCompetenciasNoDrive(codigos);
+      cache = obterStatusCompetenciasDB(codigos);
+    } catch (err) {
+      console.error('Aviso ao escanear competências no Google Drive:', err);
+    }
+  } else {
+    // Se o cache tiver mais de 10 minutos, atualiza em segundo plano sem travar a tela
+    const maisAntigoMs = Math.min(
+      ...Array.from(cache.values()).map((v) => Date.parse(v.verificadoEm) || 0)
+    );
+    if (
+      Date.now() - maisAntigoMs > 10 * 60 * 1000 &&
+      !refreshCompetenciasEmAndamento
+    ) {
+      refreshCompetenciasEmAndamento = true;
+      escanearCompetenciasNoDrive(codigos)
+        .catch(() => {})
+        .finally(() => {
+          refreshCompetenciasEmAndamento = false;
+        });
+    }
+  }
+
+  return metas.map((m) => {
+    const row = cache.get(m.competencia);
+    const qtdHolerites = row?.qtdHolerites || 0;
+    const qtdEspelhos = row?.qtdEspelhos || 0;
+    return {
+      competencia: m.competencia,
+      mesAnoExibicao: m.mesAnoExibicao,
+      nomeMesAno: m.nomeMesAno,
+      isMesAtual: m.isMesAtual,
+      qtdHolerites,
+      qtdEspelhos,
+      holeritesEnviados: qtdHolerites > 0,
+      espelhosEnviados: qtdEspelhos > 0,
+      verificadoEm: row?.verificadoEm || null,
+    };
+  });
 }
 
 export async function executarSalvarAnexosGmail(): Promise<{

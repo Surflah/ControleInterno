@@ -1,7 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import type { AuditLogEntry, ParecerRHRegistro } from '@/core/types';
+import type {
+  AuditLogEntry,
+  CompetenciaEnvioStatus,
+  ParecerRHRegistro,
+} from '@/core/types';
 
 interface DashboardData {
   anoAtual: number;
@@ -11,6 +15,7 @@ interface DashboardData {
   pastaAnoConfigurada: boolean;
   pastaAno: { folderId: string; folderName: string | null } | null;
   googleStatus: { conectado: boolean; email?: string; nome?: string; erro?: string };
+  competenciasEnvio: CompetenciaEnvioStatus[];
   pareceresRecentes: ParecerRHRegistro[];
   auditoriaRecente: AuditLogEntry[];
 }
@@ -18,10 +23,11 @@ interface DashboardData {
 export default function DashboardModule({
   onSelectModule,
 }: {
-  onSelectModule: (id: string) => void;
+  onSelectModule: (id: string, competenciaSugerida?: string) => void;
 }) {
   const [dados, setDados] = useState<DashboardData | null>(null);
   const [carregando, setCarregando] = useState(true);
+  const [sincronizandoDrive, setSincronizandoDrive] = useState(false);
 
   useEffect(() => {
     fetch('/api/dashboard')
@@ -32,6 +38,25 @@ export default function DashboardModule({
       .finally(() => setCarregando(false));
   }, []);
 
+  async function atualizarCompetenciasNoDrive() {
+    setSincronizandoDrive(true);
+    try {
+      const res = await fetch('/api/arquivo/competencias', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forcarRefresh: true }),
+      });
+      const d = await res.json();
+      if (d.ok && Array.isArray(d.competencias)) {
+        setDados((prev) =>
+          prev ? { ...prev, competenciasEnvio: d.competencias } : prev
+        );
+      }
+    } finally {
+      setSincronizandoDrive(false);
+    }
+  }
+
   if (carregando) {
     return (
       <div className="surface-card" style={{ textAlign: 'center', padding: '44px' }}>
@@ -39,6 +64,16 @@ export default function DashboardModule({
       </div>
     );
   }
+
+  const comps = dados?.competenciasEnvio || [];
+  const holeritesFaltandoFechados = comps.filter(
+    (c) => !c.isMesAtual && !c.holeritesEnviados
+  );
+  const espelhosFaltandoFechados = comps.filter(
+    (c) => !c.isMesAtual && !c.espelhosEnviados
+  );
+  const temPendenciaFechada =
+    holeritesFaltandoFechados.length > 0 || espelhosFaltandoFechados.length > 0;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
@@ -100,6 +135,197 @@ export default function DashboardModule({
         </div>
       </div>
 
+      {/* Painel de Controle Mensal: Holerites & Espelho Ponto enviados vs faltando enviar */}
+      <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+          }}
+        >
+          <div>
+            <h2 style={{ fontSize: '1.06rem', fontWeight: 800 }}>
+              Controle Mensal no Google Drive — Holerites e Espelho Ponto
+            </h2>
+            <p style={{ fontSize: '0.84rem', color: '#64748b' }}>
+              Conferência automática nas pastas dos servidores e vereadores para saber na hora quais competências já foram enviadas e quais faltam enviar.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={sincronizandoDrive}
+            onClick={atualizarCompetenciasNoDrive}
+          >
+            {sincronizandoDrive ? 'Conferindo no Drive...' : '↻ Conferir no Google Drive'}
+          </button>
+        </div>
+
+        {/* Alerta Resumo de Pendências de Meses Fechados */}
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: '12px',
+            background: temPendenciaFechada ? '#fffbeb' : '#ecfdf5',
+            border: `1px solid ${temPendenciaFechada ? '#fde68a' : '#a7f3d0'}`,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            fontSize: '0.87rem',
+          }}
+        >
+          {temPendenciaFechada ? (
+            <div style={{ color: '#92400e' }}>
+              <strong>⚠ Atenção — Competências fechadas pendentes de envio: </strong>
+              {holeritesFaltandoFechados.length > 0 && (
+                <span style={{ marginRight: '12px' }}>
+                  Holerites:{' '}
+                  <strong>
+                    {holeritesFaltandoFechados.map((c) => c.mesAnoExibicao).join(', ')}
+                  </strong>
+                </span>
+              )}
+              {espelhosFaltandoFechados.length > 0 && (
+                <span>
+                  Espelho Ponto:{' '}
+                  <strong>
+                    {espelhosFaltandoFechados.map((c) => c.mesAnoExibicao).join(', ')}
+                  </strong>
+                </span>
+              )}
+            </div>
+          ) : (
+            <div style={{ color: '#065f46', fontWeight: 600 }}>
+              ✓ Todos os meses fechados recentes já foram enviados para o Google Drive!
+            </div>
+          )}
+        </div>
+
+        {/* Grade dos Últimos Meses */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(168px, 1fr))',
+            gap: '12px',
+          }}
+        >
+          {comps.map((c) => {
+            const faltaAlgoFechado =
+              !c.isMesAtual && (!c.holeritesEnviados || !c.espelhosEnviados);
+            return (
+              <div
+                key={c.competencia}
+                style={{
+                  padding: '14px',
+                  borderRadius: '14px',
+                  border: `1px solid ${
+                    faltaAlgoFechado
+                      ? '#fcd34d'
+                      : c.holeritesEnviados && c.espelhosEnviados
+                        ? '#a7f3d0'
+                        : '#e2e8f0'
+                  }`,
+                  background: faltaAlgoFechado
+                    ? '#fffef7'
+                    : c.holeritesEnviados && c.espelhosEnviados
+                      ? '#f8fefa'
+                      : '#f8fafc',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '6px',
+                  }}
+                >
+                  <span style={{ fontWeight: 800, fontSize: '0.96rem', color: '#0f172a' }}>
+                    {c.mesAnoExibicao}
+                  </span>
+                  <span className="mono" style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                    {c.isMesAtual ? 'Mês atual' : c.competencia}
+                  </span>
+                </div>
+
+                {/* Linha Holerites */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '6px',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <span style={{ color: '#475569', fontWeight: 600 }}>Holerites</span>
+                  {c.holeritesEnviados ? (
+                    <span className="badge badge-ok" style={{ padding: '2px 8px', fontSize: '0.72rem' }}>
+                      ✓ {c.qtdHolerites} arq.
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSelectModule('holerites', c.competencia)}
+                      className={`badge ${c.isMesAtual ? 'badge-neutral' : 'badge-warn'}`}
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: '0.72rem',
+                        cursor: 'pointer',
+                      }}
+                      title={`Ir para Holerites (${c.competencia})`}
+                    >
+                      {c.isMesAtual ? 'Pendente →' : '⚠ Falta enviar →'}
+                    </button>
+                  )}
+                </div>
+
+                {/* Linha Espelho Ponto */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '6px',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <span style={{ color: '#475569', fontWeight: 600 }}>Ponto</span>
+                  {c.espelhosEnviados ? (
+                    <span className="badge badge-ok" style={{ padding: '2px 8px', fontSize: '0.72rem' }}>
+                      ✓ {c.qtdEspelhos} arq.
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSelectModule('espelho-ponto', c.competencia)}
+                      className={`badge ${c.isMesAtual ? 'badge-neutral' : 'badge-warn'}`}
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: '0.72rem',
+                        cursor: 'pointer',
+                      }}
+                      title={`Ir para Espelho Ponto (${c.competencia})`}
+                    >
+                      {c.isMesAtual ? 'Pendente →' : '⚠ Falta enviar →'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Atalhos Rápidos dos Módulos */}
       <div className="surface-card">
         <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '14px' }}>
@@ -128,7 +354,7 @@ export default function DashboardModule({
               Emitir Parecer RH (Nomeação / Exoneração) →
             </div>
             <p style={{ fontSize: '0.82rem', color: '#047857', marginTop: '4px' }}>
-              Digite apenas Nome e CPF. Numeração {dados?.proximoNumeroParecer} e data automáticas.
+              Digite apenas Nome e CPF. Numeração {dados?.proximoNumeroParecer} e assinatura integrada ao Itapoá Sign.
             </p>
           </button>
 

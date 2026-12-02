@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  CompetenciaEnvioStatus,
   ItemDivisaoPDF,
   LoteDivisaoPDF,
   ResultadoArquivamentoItem,
@@ -10,15 +11,18 @@ import type {
 
 interface Props {
   tipo: TipoDocumentoPDF;
+  competenciaInicial?: string;
 }
 
-export default function DivisorPdfModule({ tipo }: Props) {
+export default function DivisorPdfModule({ tipo, competenciaInicial }: Props) {
   const isHolerite = tipo === 'HOLERITE';
   const tituloDoc = isHolerite ? 'Holerites (Folha de Pagamento)' : 'Espelho Ponto';
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [competenciaManual, setCompetenciaManual] = useState('');
+  const [competenciaManual, setCompetenciaManual] = useState(competenciaInicial || '');
+  const [competenciasMeses, setCompetenciasMeses] = useState<CompetenciaEnvioStatus[]>([]);
+  const [atualizandoMeses, setAtualizandoMeses] = useState(false);
   const [processandoDivisao, setProcessandoDivisao] = useState(false);
   const [arquivando, setArquivando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -41,6 +45,29 @@ export default function DivisorPdfModule({ tipo }: Props) {
 
   // Modal <dialog> de alerta caso clique em Arquivar ainda tendo pastas faltando
   const dialogPendentesRef = useRef<HTMLDialogElement | null>(null);
+
+  const carregarStatusMeses = useCallback(async (forcar = false) => {
+    if (forcar) setAtualizandoMeses(true);
+    try {
+      const res = await fetch('/api/arquivo/competencias', {
+        method: forcar ? 'POST' : 'GET',
+        headers: forcar ? { 'Content-Type': 'application/json' } : undefined,
+        body: forcar ? JSON.stringify({ forcarRefresh: true }) : undefined,
+      });
+      const d = await res.json();
+      if (d.ok && Array.isArray(d.competencias)) {
+        setCompetenciasMeses(d.competencias);
+      }
+    } catch {
+      // silencioso
+    } finally {
+      if (forcar) setAtualizandoMeses(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    carregarStatusMeses(false);
+  }, [carregarStatusMeses]);
 
   async function enviarPdfParaDivisao(file: File) {
     setErro(null);
@@ -136,6 +163,7 @@ export default function DivisorPdfModule({ tipo }: Props) {
       }
       setLote(data.lote);
       setResultados(data.resultados);
+      carregarStatusMeses(false);
     } catch {
       setErro('Falha de rede durante o envio para o Google Drive.');
     } finally {
@@ -181,6 +209,107 @@ export default function DivisorPdfModule({ tipo }: Props) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+      {/* Barra de Controle Mensal (Já Enviados vs Falta Enviar) */}
+      <div className="surface-card" style={{ padding: '18px 22px' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            marginBottom: '12px',
+          }}
+        >
+          <div>
+            <h2 style={{ fontSize: '0.98rem', fontWeight: 800 }}>
+              Últimos Meses no Google Drive — {tituloDoc}
+            </h2>
+            <p style={{ fontSize: '0.8rem', color: '#64748b' }}>
+              Clique em um mês pendente caso queira preencher a competência automaticamente.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={atualizandoMeses}
+            onClick={() => carregarStatusMeses(true)}
+          >
+            {atualizandoMeses ? 'Conferindo...' : '↻ Conferir no Drive'}
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(142px, 1fr))',
+            gap: '10px',
+          }}
+        >
+          {competenciasMeses.map((c) => {
+            const enviado = isHolerite ? c.holeritesEnviados : c.espelhosEnviados;
+            const qtd = isHolerite ? c.qtdHolerites : c.qtdEspelhos;
+            const selecionado = competenciaManual === c.competencia;
+
+            return (
+              <button
+                key={c.competencia}
+                type="button"
+                onClick={() => setCompetenciaManual(c.competencia)}
+                style={{
+                  textAlign: 'left',
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  cursor: 'pointer',
+                  border: selecionado
+                    ? '2px solid #0284c7'
+                    : enviado
+                      ? '1px solid #a7f3d0'
+                      : c.isMesAtual
+                        ? '1px solid #cbd5e1'
+                        : '1px solid #fcd34d',
+                  background: enviado
+                    ? '#ecfdf5'
+                    : c.isMesAtual
+                      ? '#f8fafc'
+                      : '#fffbeb',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '4px',
+                  }}
+                >
+                  <strong style={{ fontSize: '0.88rem', color: '#0f172a' }}>
+                    {c.mesAnoExibicao}
+                  </strong>
+                  <span className="mono" style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                    {c.competencia}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    color: enviado ? '#047857' : c.isMesAtual ? '#64748b' : '#b45309',
+                  }}
+                >
+                  {enviado
+                    ? `✓ Enviado (${qtd} arq.)`
+                    : c.isMesAtual
+                      ? 'Mês atual (pendente)'
+                      : '⚠ Falta enviar'}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Área de Upload */}
       <div className="surface-card">
         <div
