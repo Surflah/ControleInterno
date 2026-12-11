@@ -962,7 +962,10 @@ Responda ESTRITAMENTE em JSON válido (sem markdown) neste formato exato:
         console.error('Chave Gemini inválida (401/403).');
         return null;
       }
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.warn(`[Gemini ${modelo}] HTTP ${res.status} para "${ctx.nomeArquivo}"`);
+        continue;
+      }
 
       const data = await res.json();
       const parts = data?.candidates?.[0]?.content?.parts;
@@ -992,7 +995,10 @@ Responda ESTRITAMENTE em JSON válido (sem markdown) neste formato exato:
       };
 
       const itemCat = catalogo.find((c) => c.id === parsed.baseFolderId);
-      if (!itemCat) continue;
+      if (!itemCat) {
+        console.warn(`[Gemini ${modelo}] baseFolderId fora do catálogo (${parsed.baseFolderId}) para "${ctx.nomeArquivo}"`);
+        continue;
+      }
 
       const subpastas = Array.isArray(parsed.subpastas)
         ? parsed.subpastas
@@ -1027,8 +1033,8 @@ Responda ESTRITAMENTE em JSON válido (sem markdown) neste formato exato:
               }
             : undefined,
       };
-    } catch {
-      // Tenta próximo modelo da lista
+    } catch (err) {
+      console.warn(`[Gemini ${modelo}] falha para "${ctx.nomeArquivo}": ${(err as Error).message}`);
     }
   }
 
