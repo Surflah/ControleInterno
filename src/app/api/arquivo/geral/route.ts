@@ -91,12 +91,18 @@ export async function POST(req: NextRequest) {
         detalhes: `Conta autorizada: ${info.email || 'arquivo@camaraitapoa.sc.gov.br'}`,
       });
 
-      // Já roda uma primeira verificação automática
-      const resultadoCiclo = await executarCicloArquivamentoAutomaticoGmail({
+      // Dispara a primeira verificação em segundo plano para responder na hora sem timeout no navegador
+      void executarCicloArquivamentoAutomaticoGmail({
         origem: 'POS_AUTORIZACAO',
+      }).catch((err) => {
+        console.error('Erro no ciclo pós-autorização Gmail:', err);
       });
       const painel = await obterPainelArquivoGeral();
-      return NextResponse.json({ ok: true, resultadoCiclo, ...painel });
+      return NextResponse.json({
+        ok: true,
+        iniciouEmSegundoPlano: true,
+        ...painel,
+      });
     }
 
     if (action === 'EXECUTAR_VERIFICACAO_AGORA') {

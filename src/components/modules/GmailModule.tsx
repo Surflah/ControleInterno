@@ -240,9 +240,8 @@ export default function GmailModule() {
       setPainel(data);
       setCodigoOAuthInput('');
       setUrlOAuthGerada(null);
-      const arq = data.resultadoCiclo?.arquivosArquivados ?? 0;
       setAvisoSucesso(
-        `Gmail autorizado com sucesso! Monitoramento automático 24/7 ativado (${arq} arquivo(s) arquivado(s) na verificação inicial).`
+        'Gmail autorizado com sucesso! A leitura inicial dos e-mails foi disparada em segundo plano e o agendamento (Seg a Sex, 08h às 17h) já está ativo.'
       );
     } catch {
       setErro('Falha de rede ao concluir autorização do Gmail.');
@@ -268,11 +267,11 @@ export default function GmailModule() {
       }
       setPainel(data);
       const c = data.resultadoCiclo;
-      if (c?.ignoradoMotivo) {
-        setErro(`Verificação não concluída: ${c.ignoradoMotivo}`);
+      if (c?.erro) {
+        setErro(`Verificação não concluída: ${c.erro}`);
       } else {
         setAvisoSucesso(
-          `Caixa verificada: ${c?.mensagensVerificadas ?? 0} e-mail(s) novo(s) analisado(s), ${c?.arquivosArquivados ?? 0} arquivo(s) salvo(s) no Drive e ${c?.pastasCriadas ?? 0} pasta(s) criada(s).`
+          `Caixa verificada: ${c?.mensagensAnalisadas ?? 0} e-mail(s) novo(s) analisado(s), ${c?.arquivosArquivados ?? 0} arquivo(s) salvo(s) no Drive e ${c?.pastasCriadasNestaRodada ?? 0} pasta(s) criada(s).`
         );
       }
     } catch {

@@ -266,21 +266,24 @@ function coletarAnexosDePartes(
       (h) => (h.name || '').toLowerCase() === 'content-id'
     );
 
-    const isInlineImage =
+    const isImagemAssinaturaOuInline =
       mimeType.startsWith('image/') &&
-      (disp.includes('inline') || hasContentId) &&
-      size < 45_000;
+      (disp.includes('inline') ||
+        hasContentId ||
+        /^(?:image\d*|img_\d+|outlook-[a-z0-9_-]+|assinatura|logo[_-]?.*)\.(?:png|jpe?g|gif|bmp|webp)$/i.test(
+          filename
+        ));
 
-    if (filename && attachmentId) {
-      // Aceita documentos oficiais (.pdf, .odt, .docx, planilhas, etc.) e imagens grandes anexadas explicitamente
-      if (EXTENSOES_VALIDAS.test(filename) || (!isInlineImage && size >= 2048)) {
+    if (filename && attachmentId && !isImagemAssinaturaOuInline) {
+      // Aceita documentos oficiais (.pdf, .odt, .docx, planilhas, etc.) e fotos/imagens reais anexadas explicitamente (Content-Disposition: attachment)
+      if (EXTENSOES_VALIDAS.test(filename) || size >= 4096) {
         acumulador.push({
           partId: part.partId || filename,
           attachmentId,
           filename,
           mimeType,
           size,
-          isInlineImage,
+          isInlineImage: false,
         });
       }
     }
