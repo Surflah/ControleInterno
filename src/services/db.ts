@@ -4,8 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { gerarHashSenha, verificarSenha } from '@/lib/password';
 import { normalizarNomeChave } from '@/lib/text-utils';
 import type {
+  ArquivoGeralItemRegistro,
+  ArquivoMemoriaIARegistro,
+  ArquivoPastaCriadaRegistro,
   AuditLogEntry,
   LoteDivisaoPDF,
+  MetodoClassificacaoArquivo,
   ParecerRHRegistro,
   PastaAnualParecer,
   StatusFluxoParecer,
@@ -137,6 +141,59 @@ export function getDb(): DatabaseSync {
       qtd_holerites INTEGER NOT NULL DEFAULT 0,
       qtd_espelhos INTEGER NOT NULL DEFAULT 0,
       verificado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS arquivo_geral_itens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      gmail_message_id TEXT NOT NULL,
+      gmail_thread_id TEXT,
+      attachment_key TEXT NOT NULL UNIQUE,
+      assunto_email TEXT NOT NULL DEFAULT '',
+      remetente_email TEXT NOT NULL DEFAULT '',
+      data_email TEXT NOT NULL DEFAULT '',
+      nome_arquivo TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT '',
+      categoria TEXT NOT NULL,
+      metodo_classificacao TEXT NOT NULL DEFAULT 'REGRA_EXATA',
+      justificativa TEXT NOT NULL DEFAULT '',
+      caminho_pasta_drive TEXT NOT NULL,
+      folder_id_drive TEXT NOT NULL,
+      file_id_drive TEXT NOT NULL,
+      file_url_drive TEXT NOT NULL,
+      pasta_nova_criada INTEGER NOT NULL DEFAULT 0,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_arq_geral_criado ON arquivo_geral_itens(id DESC);
+    CREATE INDEX IF NOT EXISTS idx_arq_geral_msg ON arquivo_geral_itens(gmail_message_id);
+
+    CREATE TABLE IF NOT EXISTS arquivo_pastas_criadas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome_pasta TEXT NOT NULL,
+      caminho_completo TEXT NOT NULL,
+      folder_id TEXT NOT NULL,
+      parent_folder_id TEXT NOT NULL,
+      motivo_arquivo TEXT NOT NULL DEFAULT '',
+      categoria TEXT NOT NULL DEFAULT '',
+      criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_arq_pastas_criado ON arquivo_pastas_criadas(id DESC);
+
+    CREATE TABLE IF NOT EXISTS arquivo_ia_memoria (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      assinatura_padrao TEXT NOT NULL UNIQUE,
+      palavras_chave TEXT NOT NULL,
+      descricao_tipo TEXT NOT NULL,
+      exemplo_arquivo TEXT NOT NULL,
+      categoria TEXT NOT NULL,
+      caminho_destino_template TEXT NOT NULL,
+      base_folder_id TEXT NOT NULL,
+      subpasta_template TEXT NOT NULL DEFAULT '',
+      origem TEXT NOT NULL DEFAULT 'IA_APRENDIDO',
+      confianca REAL NOT NULL DEFAULT 0.9,
+      vezes_usado INTEGER NOT NULL DEFAULT 1,
+      atualizado_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 
@@ -381,7 +438,7 @@ export function obterTodasSettings(): Record<string, string> {
     .all() as Array<{ chave: string; valor: string }>;
   const map: Record<string, string> = { ...DEFAULT_CONFIG };
   for (const r of rows) {
-    if (r.chave === 'SGAD_SAVED_PASSWORD') continue;
+    if (r.chave === 'SGAD_SAVED_PASSWORD' || r.chave === 'GEMINI_API_KEY_SECRET') continue;
     map[r.chave] = r.valor;
   }
   return map;
@@ -941,4 +998,391 @@ export function salvarStatusCompetenciasDB(
   for (const item of dados) {
     stmt.run(item.competencia, item.qtdHolerites, item.qtdEspelhos, nowIso);
   }
+}
+
+// ======================= ARQUIVO GERAL (ITENS, PASTAS CRIADAS E MEMÓRIA IA) =======================
+
+export function verificarAttachmentJaArquivado(attachmentKey: string): boolean {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id FROM arquivo_geral_itens WHERE attachment_key = ? LIMIT 1')
+    .get(attachmentKey) as { id: number } | undefined;
+  return Boolean(row);
+}
+
+export function registrarItemArquivoGeral(dados: {
+  gmailMessageId: string;
+  gmailThreadId?: string | null;
+  attachmentKey: string;
+  assuntoEmail: string;
+  remetenteEmail: string;
+  dataEmail: string;
+  nomeArquivo: string;
+  mimeType: string;
+  categoria: string;
+  metodoClassificacao: MetodoClassificacaoArquivo;
+  justificativa: string;
+  caminhoPastaDrive: string;
+  folderIdDrive: string;
+  fileIdDrive: string;
+  fileUrlDrive: string;
+  pastaNovaCriada: boolean;
+}): ArquivoGeralItemRegistro {
+  const db = getDb();
+  const res = db
+    .prepare(
+      `INSERT INTO arquivo_geral_itens
+        (gmail_message_id, gmail_thread_id, attachment_key, assunto_email, remetente_email, data_email,
+         nome_arquivo, mime_type, categoria, metodo_classificacao, justificativa, caminho_pasta_drive,
+         folder_id_drive, file_id_drive, file_url_drive, pasta_nova_criada)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(attachment_key) DO UPDATE SET
+         categoria = excluded.categoria,
+         metodo_classificacao = excluded.metodo_classificacao,
+         justificativa = excluded.justificativa,
+         caminho_pasta_drive = excluded.caminho_pasta_drive,
+         folder_id_drive = excluded.folder_id_drive,
+         file_id_drive = excluded.file_id_drive,
+         file_url_drive = excluded.file_url_drive`
+    )
+    .run(
+      dados.gmailMessageId,
+      dados.gmailThreadId || null,
+      dados.attachmentKey,
+      dados.assuntoEmail,
+      dados.remetenteEmail,
+      dados.dataEmail,
+      dados.nomeArquivo,
+      dados.mimeType,
+      dados.categoria,
+      dados.metodoClassificacao,
+      dados.justificativa,
+      dados.caminhoPastaDrive,
+      dados.folderIdDrive,
+      dados.fileIdDrive,
+      dados.fileUrlDrive,
+      dados.pastaNovaCriada ? 1 : 0
+    );
+
+  return {
+    id: Number(res.lastInsertRowid || 0),
+    gmailMessageId: dados.gmailMessageId,
+    gmailThreadId: dados.gmailThreadId || null,
+    attachmentKey: dados.attachmentKey,
+    assuntoEmail: dados.assuntoEmail,
+    remetenteEmail: dados.remetenteEmail,
+    dataEmail: dados.dataEmail,
+    nomeArquivo: dados.nomeArquivo,
+    mimeType: dados.mimeType,
+    categoria: dados.categoria,
+    metodoClassificacao: dados.metodoClassificacao,
+    justificativa: dados.justificativa,
+    caminhoPastaDrive: dados.caminhoPastaDrive,
+    folderIdDrive: dados.folderIdDrive,
+    fileIdDrive: dados.fileIdDrive,
+    fileUrlDrive: dados.fileUrlDrive,
+    pastaNovaCriada: dados.pastaNovaCriada,
+    criadoEm: new Date().toISOString(),
+  };
+}
+
+export function atualizarDestinoItemArquivoGeral(params: {
+  id: number;
+  categoria: string;
+  caminhoPastaDrive: string;
+  folderIdDrive: string;
+  justificativa: string;
+}): void {
+  const db = getDb();
+  db.prepare(
+    `UPDATE arquivo_geral_itens
+     SET categoria = ?,
+         metodo_classificacao = 'ENSINADO_HUMANO',
+         caminho_pasta_drive = ?,
+         folder_id_drive = ?,
+         justificativa = ?
+     WHERE id = ?`
+  ).run(
+    params.categoria,
+    params.caminhoPastaDrive,
+    params.folderIdDrive,
+    params.justificativa,
+    params.id
+  );
+}
+
+export function obterItemArquivoGeralPorId(
+  id: number
+): ArquivoGeralItemRegistro | null {
+  const db = getDb();
+  const r = db
+    .prepare(
+      `SELECT id, gmail_message_id, gmail_thread_id, attachment_key, assunto_email, remetente_email,
+              data_email, nome_arquivo, mime_type, categoria, metodo_classificacao, justificativa,
+              caminho_pasta_drive, folder_id_drive, file_id_drive, file_url_drive, pasta_nova_criada, criado_em
+       FROM arquivo_geral_itens WHERE id = ?`
+    )
+    .get(id) as
+    | {
+        id: number;
+        gmail_message_id: string;
+        gmail_thread_id: string | null;
+        attachment_key: string;
+        assunto_email: string;
+        remetente_email: string;
+        data_email: string;
+        nome_arquivo: string;
+        mime_type: string;
+        categoria: string;
+        metodo_classificacao: MetodoClassificacaoArquivo;
+        justificativa: string;
+        caminho_pasta_drive: string;
+        folder_id_drive: string;
+        file_id_drive: string;
+        file_url_drive: string;
+        pasta_nova_criada: number;
+        criado_em: string;
+      }
+    | undefined;
+
+  if (!r) return null;
+  return {
+    id: r.id,
+    gmailMessageId: r.gmail_message_id,
+    gmailThreadId: r.gmail_thread_id,
+    attachmentKey: r.attachment_key,
+    assuntoEmail: r.assunto_email,
+    remetenteEmail: r.remetente_email,
+    dataEmail: r.data_email,
+    nomeArquivo: r.nome_arquivo,
+    mimeType: r.mime_type,
+    categoria: r.categoria,
+    metodoClassificacao: r.metodo_classificacao,
+    justificativa: r.justificativa,
+    caminhoPastaDrive: r.caminho_pasta_drive,
+    folderIdDrive: r.folder_id_drive,
+    fileIdDrive: r.file_id_drive,
+    fileUrlDrive: r.file_url_drive,
+    pastaNovaCriada: r.pasta_nova_criada === 1,
+    criadoEm: r.criado_em,
+  };
+}
+
+export function listarItensArquivoGeral(limite = 150): ArquivoGeralItemRegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, gmail_message_id, gmail_thread_id, attachment_key, assunto_email, remetente_email,
+              data_email, nome_arquivo, mime_type, categoria, metodo_classificacao, justificativa,
+              caminho_pasta_drive, folder_id_drive, file_id_drive, file_url_drive, pasta_nova_criada, criado_em
+       FROM arquivo_geral_itens
+       ORDER BY id DESC
+       LIMIT ?`
+    )
+    .all(limite) as Array<{
+    id: number;
+    gmail_message_id: string;
+    gmail_thread_id: string | null;
+    attachment_key: string;
+    assunto_email: string;
+    remetente_email: string;
+    data_email: string;
+    nome_arquivo: string;
+    mime_type: string;
+    categoria: string;
+    metodo_classificacao: MetodoClassificacaoArquivo;
+    justificativa: string;
+    caminho_pasta_drive: string;
+    folder_id_drive: string;
+    file_id_drive: string;
+    file_url_drive: string;
+    pasta_nova_criada: number;
+    criado_em: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    gmailMessageId: r.gmail_message_id,
+    gmailThreadId: r.gmail_thread_id,
+    attachmentKey: r.attachment_key,
+    assuntoEmail: r.assunto_email,
+    remetenteEmail: r.remetente_email,
+    dataEmail: r.data_email,
+    nomeArquivo: r.nome_arquivo,
+    mimeType: r.mime_type,
+    categoria: r.categoria,
+    metodoClassificacao: r.metodo_classificacao,
+    justificativa: r.justificativa,
+    caminhoPastaDrive: r.caminho_pasta_drive,
+    folderIdDrive: r.folder_id_drive,
+    fileIdDrive: r.file_id_drive,
+    fileUrlDrive: r.file_url_drive,
+    pastaNovaCriada: r.pasta_nova_criada === 1,
+    criadoEm: r.criado_em,
+  }));
+}
+
+export function registrarPastaCriadaArquivoGeral(dados: {
+  nomePasta: string;
+  caminhoCompleto: string;
+  folderId: string;
+  parentFolderId: string;
+  motivoArquivo: string;
+  categoria: string;
+}): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO arquivo_pastas_criadas
+      (nome_pasta, caminho_completo, folder_id, parent_folder_id, motivo_arquivo, categoria)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    dados.nomePasta,
+    dados.caminhoCompleto,
+    dados.folderId,
+    dados.parentFolderId,
+    dados.motivoArquivo,
+    dados.categoria
+  );
+}
+
+export function listarPastasCriadasArquivoGeral(
+  limite = 100
+): ArquivoPastaCriadaRegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, nome_pasta, caminho_completo, folder_id, parent_folder_id, motivo_arquivo, categoria, criado_em
+       FROM arquivo_pastas_criadas
+       ORDER BY id DESC
+       LIMIT ?`
+    )
+    .all(limite) as Array<{
+    id: number;
+    nome_pasta: string;
+    caminho_completo: string;
+    folder_id: string;
+    parent_folder_id: string;
+    motivo_arquivo: string;
+    categoria: string;
+    criado_em: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    nomePasta: r.nome_pasta,
+    caminhoCompleto: r.caminho_completo,
+    folderId: r.folder_id,
+    parentFolderId: r.parent_folder_id,
+    motivoArquivo: r.motivo_arquivo,
+    categoria: r.categoria,
+    criadoEm: r.criado_em,
+  }));
+}
+
+export function salvarMemoriaIAArquivoGeral(dados: {
+  assinaturaPadrao: string;
+  palavrasChave: string;
+  descricaoTipo: string;
+  exemploArquivo: string;
+  categoria: string;
+  caminhoDestinoTemplate: string;
+  baseFolderId: string;
+  subpastaTemplate?: string;
+  origem: 'IA_APRENDIDO' | 'ENSINADO_HUMANO';
+  confianca?: number;
+}): void {
+  const db = getDb();
+  const chave = dados.assinaturaPadrao.trim().toUpperCase().slice(0, 140);
+  if (!chave) return;
+
+  db.prepare(
+    `INSERT INTO arquivo_ia_memoria
+      (assinatura_padrao, palavras_chave, descricao_tipo, exemplo_arquivo, categoria,
+       caminho_destino_template, base_folder_id, subpasta_template, origem, confianca, vezes_usado, atualizado_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))
+     ON CONFLICT(assinatura_padrao) DO UPDATE SET
+       palavras_chave = excluded.palavras_chave,
+       descricao_tipo = excluded.descricao_tipo,
+       exemplo_arquivo = excluded.exemplo_arquivo,
+       categoria = excluded.categoria,
+       caminho_destino_template = excluded.caminho_destino_template,
+       base_folder_id = excluded.base_folder_id,
+       subpasta_template = excluded.subpasta_template,
+       origem = CASE
+         WHEN arquivo_ia_memoria.origem = 'ENSINADO_HUMANO' AND excluded.origem = 'IA_APRENDIDO'
+         THEN 'ENSINADO_HUMANO'
+         ELSE excluded.origem
+       END,
+       confianca = MAX(arquivo_ia_memoria.confianca, excluded.confianca),
+       vezes_usado = arquivo_ia_memoria.vezes_usado + 1,
+       atualizado_em = datetime('now')`
+  ).run(
+    chave,
+    dados.palavrasChave.trim(),
+    dados.descricaoTipo.trim(),
+    dados.exemploArquivo.trim(),
+    dados.categoria.trim(),
+    dados.caminhoDestinoTemplate.trim(),
+    dados.baseFolderId.trim(),
+    (dados.subpastaTemplate || '').trim(),
+    dados.origem,
+    dados.confianca ?? (dados.origem === 'ENSINADO_HUMANO' ? 1.0 : 0.9)
+  );
+}
+
+export function incrementarUsoMemoriaIA(id: number): void {
+  const db = getDb();
+  db.prepare(
+    `UPDATE arquivo_ia_memoria SET vezes_usado = vezes_usado + 1, atualizado_em = datetime('now') WHERE id = ?`
+  ).run(id);
+}
+
+export function removerMemoriaIAArquivoGeral(id: number): void {
+  const db = getDb();
+  db.prepare('DELETE FROM arquivo_ia_memoria WHERE id = ?').run(id);
+}
+
+export function listarMemoriaIAArquivoGeral(
+  limite = 120
+): ArquivoMemoriaIARegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, assinatura_padrao, palavras_chave, descricao_tipo, exemplo_arquivo, categoria,
+              caminho_destino_template, base_folder_id, subpasta_template, origem, confianca, vezes_usado, atualizado_em
+       FROM arquivo_ia_memoria
+       ORDER BY CASE WHEN origem = 'ENSINADO_HUMANO' THEN 0 ELSE 1 END, vezes_usado DESC, id DESC
+       LIMIT ?`
+    )
+    .all(limite) as Array<{
+    id: number;
+    assinatura_padrao: string;
+    palavras_chave: string;
+    descricao_tipo: string;
+    exemplo_arquivo: string;
+    categoria: string;
+    caminho_destino_template: string;
+    base_folder_id: string;
+    subpasta_template: string;
+    origem: 'IA_APRENDIDO' | 'ENSINADO_HUMANO';
+    confianca: number;
+    vezes_usado: number;
+    atualizado_em: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    assinaturaPadrao: r.assinatura_padrao,
+    palavrasChave: r.palavras_chave,
+    descricaoTipo: r.descricao_tipo,
+    exemploArquivo: r.exemplo_arquivo,
+    categoria: r.categoria,
+    caminhoDestinoTemplate: r.caminho_destino_template,
+    baseFolderId: r.base_folder_id,
+    subpastaTemplate: r.subpasta_template,
+    origem: r.origem,
+    confianca: r.confianca,
+    vezesUsado: r.vezes_usado,
+    atualizadoEm: r.atualizado_em,
+  }));
 }

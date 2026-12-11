@@ -16,8 +16,9 @@ Mapa arquitetural enxuto para navegação rápida com economia de tokens (`token
 ├── scripts/
 │   └── set-admin-password.ts                 # Utilitário CLI para troca rápida de senha admin
 └── src/
+    ├── instrumentation.ts                    # Hook Node.js de boot do Next.js (inicia daemon 24/7 do Arquivo Geral)
     ├── core/
-    │   ├── types.ts                          # Interfaces de todos os módulos
+    │   ├── types.ts                          # Interfaces de todos os módulos (Pareceres, PDF, Competências, Arquivo Geral IA)
     │   └── modules-registry.ts               # Catálogo modular da sidebar (expansível)
     ├── lib/
     │   ├── password.ts                       # Hash/verificação scrypt
@@ -26,8 +27,10 @@ Mapa arquitetural enxuto para navegação rápida com economia de tokens (`token
     │   └── text-utils.ts                     # CPF, NFD sem acento, data por extenso SP, extração de IDs Drive
     ├── middleware.ts                         # Proteção global de páginas e rotas /api/*
     ├── services/
-    │   ├── db.ts                             # SQLite WAL (users, settings, year_folders, year_counters, pareceres_rh, employee_folders, archive_batches, audit_logs)
-    │   ├── google-drive.ts                   # Cliente OAuth2 Google Drive v3 + Docs v1 + exportação/download PDF em memória
+    │   ├── db.ts                             # SQLite WAL (users, settings, year_folders, pareceres_rh, arquivo_geral_itens, arquivo_pastas_criadas, arquivo_ia_memoria, audit_logs)
+    │   ├── google-drive.ts                   # Cliente OAuth2 Google Drive v3 + Docs v1 + Gmail v1 + fluxo OAuth2 incremental
+    │   ├── arquivo-geral-classifier.ts       # Extrator em memória (.pdf/.odt/.docx), 20 regras oficiais, catálogo real do Drive, IA Gemini e Memória de Decisões
+    │   ├── arquivo-geral-daemon.ts           # Robô 24/7 (a cada 3 min) com marcador Arquivado-UCI no Gmail + função Mover e Ensinar IA
     │   ├── itapoa-sign.ts                    # Integração em memória com Itapoá Sign (SGAD porta 8001) para assinatura de Flavio
     │   ├── parecer-rh.ts                     # Fluxo completo: Emissão Docs -> Conferência -> Aprovar (PDF + Itapoá Sign) -> Retorno Assinado ao Drive
     │   └── pdf-splitter.ts                   # Divisor PDF Unicode + agrupamento multi-página + arquivamento no Drive (sem reter PDFs na VPS)
@@ -40,9 +43,10 @@ Mapa arquitetural enxuto para navegação rápida com economia de tokens (`token
     │       ├── rh/pareceres/                 # GET estado/histórico | POST emitir, aprovar p/ assinatura e sincronizar | /download (stream do Drive)
     │       ├── arquivo/competencias/         # GET/POST conferência de competências enviadas/pendentes no Google Drive
     │       ├── arquivo/pdf/{dividir,pasta,arquivar,download}/ # Fluxo completo de Holerites e Espelho Ponto
-    │       ├── arquivo/gmail/                # Disparo da rotina de anexos do Gmail
+    │       ├── arquivo/geral/                # GET relatórios/memória/catálogo | POST OAuth Gmail, verificação imediata, upload teste, mover & ensinar IA
+    │       ├── arquivo/gmail/                # Rota legada Apps Script
     │       └── admin/                        # Pastas anuais, vínculos de servidores, usuários/senhas e auditoria
     └── components/
         ├── ControleInternoApp.tsx            # Shell principal responsivo com sidebar modular
-        └── modules/                          # DashboardModule, ParecerRhModule, DivisorPdfModule, GmailModule, AdminModule
+        └── modules/                          # DashboardModule, ParecerRhModule, DivisorPdfModule, GmailModule (Arquivo Geral IA), AdminModule
 ```

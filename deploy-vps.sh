@@ -41,13 +41,15 @@ ENVEOF
 fi
 EOF
 
-# Sincroniza credenciais OAuth2 existentes localmente (fora do Git) se disponíveis
+# Sincroniza credenciais OAuth2 locais apenas no primeiro deploy (nunca sobrescreve token.json já atualizado na VPS)
 if [ -f "$LOCAL_DIR/data/google/credentials.json" ] && [ -f "$LOCAL_DIR/data/google/token.json" ]; then
-  echo "🔐 Sincronizando credenciais OAuth2 Google (credentials.json e token.json) com segurança..."
-  scp -o StrictHostKeyChecking=no -P "$VPS_PORT" -i "$SSH_KEY" \
-    "$LOCAL_DIR/data/google/credentials.json" \
-    "$LOCAL_DIR/data/google/token.json" \
-    "$VPS_HOST:/var/www/controleinterno/data/google/"
+  if ! ssh -o StrictHostKeyChecking=no -p "$VPS_PORT" -i "$SSH_KEY" "$VPS_HOST" "[ -f /var/www/controleinterno/data/google/token.json ]"; then
+    echo "🔐 Copiando credenciais OAuth2 Google iniciais para a VPS..."
+    scp -o StrictHostKeyChecking=no -P "$VPS_PORT" -i "$SSH_KEY" \
+      "$LOCAL_DIR/data/google/credentials.json" \
+      "$LOCAL_DIR/data/google/token.json" \
+      "$VPS_HOST:/var/www/controleinterno/data/google/"
+  fi
 fi
 
 ssh -o StrictHostKeyChecking=no -p "$VPS_PORT" -i "$SSH_KEY" "$VPS_HOST" "$REMOTE_ENV bash -s" << 'EOF'

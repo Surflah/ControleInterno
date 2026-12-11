@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { google, drive_v3, docs_v1 } from 'googleapis';
+import { google, drive_v3, docs_v1, gmail_v1 } from 'googleapis';
 import type { OAuth2Client } from 'google-auth-library';
 import { normalizarNomeChave, obterDataAtualPartesSP } from '@/lib/text-utils';
 import {
@@ -108,6 +108,231 @@ export async function getDriveClient(): Promise<drive_v3.Drive> {
 export async function getDocsClient(): Promise<docs_v1.Docs> {
   const auth = await getGoogleOAuthClient();
   return google.docs({ version: 'v1', auth });
+}
+
+export async function getGmailClient(): Promise<gmail_v1.Gmail> {
+  const auth = await getGoogleOAuthClient();
+  return google.gmail({ version: 'v1', auth });
+}
+
+const FULL_GOOGLE_SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/documents',
+  'https://www.googleapis.com/auth/spreadsheets.readonly',
+  'https://www.googleapis.com/auth/gmail.modify',
+];
+
+export function resetGoogleOAuthCache(): void {
+  cachedOAuthClient = null;
+}
+
+export function gerarUrlAutorizacaoGmailEDrive(): string {
+  const credsPath = getCredentialsPath();
+  if (!fs.existsSync(credsPath)) {
+    throw new Error('Arquivo credentials.json não encontrado no servidor.');
+  }
+  const rawCreds = JSON.parse(fs.readFileSync(credsPath, 'utf-8'));
+  const cfg = rawCreds.installed || rawCreds.web || rawCreds;
+  const redirectUri =
+    (Array.isArray(cfg.redirect_uris) ? cfg.redirect_uris[0] : undefined) ||
+    'http://localhost';
+
+  const client = new google.auth.OAuth2(
+    cfg.client_id,
+    cfg.client_secret,
+    redirectUri
+  );
+
+  return client.generateAuthUrl({
+    access_type: 'offline',
+    prompt: 'consent',
+    scope: FULL_GOOGLE_SCOPES,
+    login_hint: 'arquivo@camaraitapoa.sc.gov.br',
+  });
+}
+
+export async function concluirAutorizacaoOAuthComCodigoOuUrl(
+  urlOuCodigo: string
+): Promise<{ email?: string; scopes: string[] }> {
+  const limpo = (urlOuCodigo || '').trim();
+  if (!limpo) {
+    throw new Error('Cole a URL http://localhost/?code=... ou o código gerado pelo Google.');
+  }
+
+  let code = limpo;
+  if (limpo.includes('code=')) {
+    try {
+      const parsed = new URL(
+        limpo.startsWith('http') ? limpo : `http://localhost/${limpo}`
+      );
+      const paramCode = parsed.searchParams.get('code');
+      if (paramCode) code = paramCode;
+    } catch {
+      const m = limpo.match(/[?&]code=([^&#]+)/);
+      if (m) code = decodeURIComponent(m[1]);
+    }
+  }
+
+  const credsPath = getCredentialsPath();
+  const tokenPath = getTokenPath();
+  const rawCreds = JSON.parse(fs.readFileSync(credsPath, 'utf-8'));
+  const existingToken = fs.existsSync(tokenPath)
+    ? JSON.parse(fs.readFileSync(tokenPath, 'utf-8'))
+    : {};
+
+  const cfg = rawCreds.installed || rawCreds.web || rawCreds;
+  const redirectUri =
+    (Array.isArray(cfg.redirect_uris) ? cfg.redirect_uris[0] : undefined) ||
+    'http://localhost';
+
+  const client = new google.auth.OAuth2(
+    cfg.client_id,
+    cfg.client_secret,
+    redirectUri
+  );
+
+  const { tokens } = await client.getToken(code);
+  const scopesList = tokens.scope
+    ? tokens.scope.split(/\s+/).filter(Boolean)
+    : FULL_GOOGLE_SCOPES;
+
+  const merged = {
+    ...existingToken,
+    access_token: tokens.access_token,
+    token: tokens.access_token,
+    refresh_token: tokens.refresh_token || existingToken.refresh_token,
+    token_type: tokens.token_type || 'Bearer',
+    expiry_date: tokens.expiry_date,
+    expiry: tokens.expiry_date
+      ? new Date(tokens.expiry_date).toISOString()
+      : existingToken.expiry,
+    scopes: scopesList,
+  };
+
+  fs.mkdirSync(path.dirname(tokenPath), { recursive: true });
+  fs.writeFileSync(tokenPath, JSON.stringify(merged, null, 2), { mode: 0o600 });
+  resetGoogleOAuthCache();
+
+  const status = await verificarConexaoGmail();
+  return {
+    email: status.email,
+    scopes: scopesList,
+  };
+}
+
+export async function verificarConexaoGmail(): Promise<{
+  autorizado: boolean;
+  email?: string;
+  mensagensTotal?: number;
+  erro?: string;
+}> {
+  try {
+    const tokenPath = getTokenPath();
+    if (fs.existsSync(tokenPath)) {
+      const raw = JSON.parse(fs.readFileSync(tokenPath, 'utf-8'));
+      const scopes: string[] = Array.isArray(raw.scopes) ? raw.scopes : [];
+      if (
+        scopes.length > 0 &&
+        !scopes.some((s) => s.includes('gmail'))
+      ) {
+        return {
+          autorizado: false,
+          erro: 'Falta autorizar a permissão de leitura do Gmail para arquivo@camaraitapoa.sc.gov.br.',
+        };
+      }
+    }
+
+    const gmail = await getGmailClient();
+    const profile = await gmail.users.getProfile({ userId: 'me' });
+    return {
+      autorizado: true,
+      email: profile.data.emailAddress || undefined,
+      mensagensTotal: profile.data.messagesTotal || 0,
+    };
+  } catch (err) {
+    return {
+      autorizado: false,
+      erro:
+        err instanceof Error
+          ? err.message
+          : 'Permissão Gmail ainda não autorizada.',
+    };
+  }
+}
+
+export async function salvarArquivoGenericoNaPastaDoDrive(params: {
+  folderId: string;
+  nomeArquivo: string;
+  mimeType: string;
+  fileBuffer: Buffer;
+}): Promise<{ fileId: string; fileUrl: string; jaExistia: boolean }> {
+  const drive = await getDriveClient();
+  const escaped = params.nomeArquivo.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+  const existing = await drive.files.list({
+    q: `name = '${escaped}' and '${params.folderId}' in parents and trashed = false`,
+    fields: 'files(id, webViewLink)',
+    pageSize: 3,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+
+  if (
+    existing.data.files &&
+    existing.data.files.length > 0 &&
+    existing.data.files[0].id
+  ) {
+    const id = existing.data.files[0].id;
+    return {
+      fileId: id,
+      fileUrl:
+        existing.data.files[0].webViewLink ||
+        `https://drive.google.com/file/d/${id}/view`,
+      jaExistia: true,
+    };
+  }
+
+  const created = await executeWithBackoff(() =>
+    drive.files.create({
+      supportsAllDrives: true,
+      fields: 'id, webViewLink',
+      requestBody: {
+        name: params.nomeArquivo,
+        parents: [params.folderId],
+      },
+      media: {
+        mimeType: params.mimeType || 'application/octet-stream',
+        body: Readable.from(params.fileBuffer),
+      },
+    })
+  );
+
+  const id = created.data.id!;
+  return {
+    fileId: id,
+    fileUrl:
+      created.data.webViewLink || `https://drive.google.com/file/d/${id}/view`,
+    jaExistia: false,
+  };
+}
+
+export async function moverArquivoEntrePastasNoDrive(params: {
+  fileId: string;
+  antigoFolderId: string;
+  novoFolderId: string;
+}): Promise<void> {
+  if (params.antigoFolderId === params.novoFolderId) return;
+  const drive = await getDriveClient();
+  await executeWithBackoff(() =>
+    drive.files.update({
+      fileId: params.fileId,
+      addParents: params.novoFolderId,
+      removeParents: params.antigoFolderId,
+      supportsAllDrives: true,
+      fields: 'id, parents',
+    })
+  );
 }
 
 function isRateLimitError(err: unknown): boolean {

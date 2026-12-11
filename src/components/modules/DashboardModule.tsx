@@ -397,6 +397,26 @@ export default function DashboardModule({
               Une múltiplas folhas por servidor e permite criar ou vincular pastas ausentes na hora.
             </p>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectModule('anexos-gmail')}
+            style={{
+              textAlign: 'left',
+              padding: '18px',
+              borderRadius: '14px',
+              border: '1px solid #fde68a',
+              background: '#fffbeb',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ fontWeight: 800, color: '#92400e', fontSize: '0.98rem' }}>
+              Arquivo Geral Automático (E-mail & IA) →
+            </div>
+            <p style={{ fontSize: '0.82rem', color: '#b45309', marginTop: '4px' }}>
+              Classifica automaticamente PDFs e ODTs de arquivo@camaraitapoa.sc.gov.br com IA Gemini, relatórios e memória de decisões.
+            </p>
+          </button>
         </div>
       </div>
 

@@ -45,8 +45,9 @@ export const MODULOS_CONTROLE_INTERNO: ModuloDefinicao[] = [
     id: 'anexos-gmail',
     grupo: 'ARQUIVO_OFICIAL',
     grupoTitulo: 'Arquivo Oficial',
-    titulo: 'Anexos do Gmail',
-    subtitulo: 'Execução integrada da rotina automática de salvamento de anexos e consulta ao relatório oficial.',
+    titulo: 'Arquivo Geral (E-mail & IA)',
+    subtitulo: 'Classificação inteligente automática 24/7 do e-mail arquivo@camaraitapoa.sc.gov.br com memória de decisões da IA e relatórios de pastas.',
+    badge: 'IA',
     status: 'ATIVO',
   },
   {

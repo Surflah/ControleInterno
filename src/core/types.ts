@@ -139,3 +139,59 @@ export interface ModuloDefinicao {
   badge?: string;
   status: 'ATIVO' | 'EM_BREVE';
 }
+
+// ======================= ARQUIVO GERAL (GMAIL + IA + MEMÓRIA) =======================
+
+export type MetodoClassificacaoArquivo =
+  | 'REGRA_EXATA'
+  | 'MEMORIA_IA'
+  | 'GEMINI_IA'
+  | 'ENSINADO_HUMANO';
+
+export interface ArquivoGeralItemRegistro {
+  id: number;
+  gmailMessageId: string;
+  gmailThreadId: string | null;
+  attachmentKey: string;
+  assuntoEmail: string;
+  remetenteEmail: string;
+  dataEmail: string;
+  nomeArquivo: string;
+  mimeType: string;
+  categoria: string;
+  metodoClassificacao: MetodoClassificacaoArquivo;
+  justificativa: string;
+  caminhoPastaDrive: string;
+  folderIdDrive: string;
+  fileIdDrive: string;
+  fileUrlDrive: string;
+  pastaNovaCriada: boolean;
+  criadoEm: string;
+}
+
+export interface ArquivoPastaCriadaRegistro {
+  id: number;
+  nomePasta: string;
+  caminhoCompleto: string;
+  folderId: string;
+  parentFolderId: string;
+  motivoArquivo: string;
+  categoria: string;
+  criadoEm: string;
+}
+
+export interface ArquivoMemoriaIARegistro {
+  id: number;
+  assinaturaPadrao: string;
+  palavrasChave: string;
+  descricaoTipo: string;
+  exemploArquivo: string;
+  categoria: string;
+  caminhoDestinoTemplate: string;
+  baseFolderId: string;
+  subpastaTemplate: string;
+  origem: 'IA_APRENDIDO' | 'ENSINADO_HUMANO';
+  confianca: number;
+  vezesUsado: number;
+  atualizadoEm: string;
+}

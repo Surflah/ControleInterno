@@ -1,0 +1,600 @@
+import { gmail_v1 } from 'googleapis';
+import {
+  getGmailClient,
+  moverArquivoEntrePastasNoDrive,
+  salvarArquivoGenericoNaPastaDoDrive,
+  validarPastaDrive,
+  verificarConexaoGmail,
+} from '@/services/google-drive';
+import {
+  classificarDocumentoArquivoGeral,
+  extrairTokensAssinaturaDocumento,
+  obterAnoAtualSP,
+  obterCatalogoPastasDrive,
+  obterChaveGeminiConfigurada,
+  resolverOuCriarCaminhoNoDrive,
+} from '@/services/arquivo-geral-classifier';
+import {
+  atualizarDestinoItemArquivoGeral,
+  gravarAuditLog,
+  listarItensArquivoGeral,
+  listarMemoriaIAArquivoGeral,
+  listarPastasCriadasArquivoGeral,
+  obterItemArquivoGeralPorId,
+  obterSegredoInterno,
+  registrarItemArquivoGeral,
+  salvarMemoriaIAArquivoGeral,
+  salvarSegredoInterno,
+  verificarAttachmentJaArquivado,
+} from '@/services/db';
+import { extrairIdPastaDrive } from '@/lib/text-utils';
+
+const GMAIL_LABEL_ARQUIVADO = 'Arquivado-UCI';
+const INTERVALO_PADRAO_MS = 3 * 60 * 1000; // 3 minutos
+
+interface DaemonState {
+  timer: ReturnType<typeof setInterval> | null;
+  emExecucao: boolean;
+  ultimaVerificacaoEm: string | null;
+  ultimoErro: string | null;
+  totalCiclos: number;
+}
+
+const g = globalThis as unknown as { __uciArquivoDaemon?: DaemonState };
+if (!g.__uciArquivoDaemon) {
+  g.__uciArquivoDaemon = {
+    timer: null,
+    emExecucao: false,
+    ultimaVerificacaoEm: null,
+    ultimoErro: null,
+    totalCiclos: 0,
+  };
+}
+
+function getDaemonState(): DaemonState {
+  return g.__uciArquivoDaemon!;
+}
+
+export function isAutomacaoArquivoGeralHabilitada(): boolean {
+  const val = obterSegredoInterno('ARQUIVO_GERAL_ATIVO');
+  return val !== '0'; // Ativo por padrão assim que o Gmail estiver autorizado!
+}
+
+export function definirAutomacaoArquivoGeralAtiva(ativa: boolean): void {
+  salvarSegredoInterno('ARQUIVO_GERAL_ATIVO', ativa ? '1' : '0');
+  if (ativa) {
+    iniciarDaemonArquivoGeral();
+  }
+}
+
+export function obterStartEpochArquivoGeral(): number {
+  const salvo = obterSegredoInterno('ARQUIVO_GERAL_START_EPOCH');
+  if (salvo && /^\d+$/.test(salvo)) {
+    return Number(salvo);
+  }
+  // Inicializa com 2 horas atrás no primeiro uso para não reprocessar anos antigos
+  const inicial = Math.floor(Date.now() / 1000) - 2 * 3600;
+  salvarSegredoInterno('ARQUIVO_GERAL_START_EPOCH', String(inicial));
+  return inicial;
+}
+
+export function definirDataCorteInicialArquivoGeral(dataIsoOuEpoch: string): void {
+  if (/^\d{9,12}$/.test(dataIsoOuEpoch.trim())) {
+    salvarSegredoInterno('ARQUIVO_GERAL_START_EPOCH', dataIsoOuEpoch.trim());
+    return;
+  }
+  const ms = Date.parse(dataIsoOuEpoch);
+  if (!Number.isNaN(ms)) {
+    salvarSegredoInterno(
+      'ARQUIVO_GERAL_START_EPOCH',
+      String(Math.floor(ms / 1000))
+    );
+  }
+}
+
+export function iniciarDaemonArquivoGeral(): void {
+  const st = getDaemonState();
+  if (st.timer) return;
+
+  st.timer = setInterval(() => {
+    if (!isAutomacaoArquivoGeralHabilitada()) return;
+    executarCicloArquivamentoAutomaticoGmail({ origem: 'AUTOMATICO_24X7' }).catch(
+      (err) => {
+        console.error('Erro no ciclo automático Arquivo Geral:', err);
+      }
+    );
+  }, INTERVALO_PADRAO_MS);
+
+  // Dispara uma verificação inicial suave 8s após subir o servidor
+  setTimeout(() => {
+    if (!isAutomacaoArquivoGeralHabilitada()) return;
+    executarCicloArquivamentoAutomaticoGmail({ origem: 'BOOT' }).catch(() => {});
+  }, 8000);
+}
+
+async function obterOuCriarLabelGmail(gmail: gmail_v1.Gmail): Promise<string> {
+  const list = await gmail.users.labels.list({ userId: 'me' });
+  const existente = (list.data.labels || []).find(
+    (l) => (l.name || '').toLowerCase() === GMAIL_LABEL_ARQUIVADO.toLowerCase()
+  );
+  if (existente?.id) return existente.id;
+
+  const criado = await gmail.users.labels.create({
+    userId: 'me',
+    requestBody: {
+      name: GMAIL_LABEL_ARQUIVADO,
+      labelListVisibility: 'labelShow',
+      messageListVisibility: 'show',
+    },
+  });
+  return criado.data.id!;
+}
+
+interface AnexoExtraidoMeta {
+  partId: string;
+  attachmentId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  isInlineImage: boolean;
+}
+
+const EXTENSOES_VALIDAS = /\.(pdf|odt|docx|doc|xlsx|xls|ods|pptx|csv|txt|zip|rar|7z|xml|html)$/i;
+
+function coletarAnexosDePartes(
+  parts: gmail_v1.Schema$MessagePart[] | undefined,
+  acumulador: AnexoExtraidoMeta[] = []
+): AnexoExtraidoMeta[] {
+  if (!parts) return acumulador;
+
+  for (const part of parts) {
+    const filename = (part.filename || '').trim();
+    const attachmentId = part.body?.attachmentId;
+    const mimeType = part.mimeType || 'application/octet-stream';
+    const size = part.body?.size || 0;
+
+    const headers = part.headers || [];
+    const disp =
+      headers
+        .find((h) => (h.name || '').toLowerCase() === 'content-disposition')
+        ?.value?.toLowerCase() || '';
+    const hasContentId = headers.some(
+      (h) => (h.name || '').toLowerCase() === 'content-id'
+    );
+
+    const isInlineImage =
+      mimeType.startsWith('image/') &&
+      (disp.includes('inline') || hasContentId) &&
+      size < 45_000;
+
+    if (filename && attachmentId) {
+      // Aceita documentos oficiais (.pdf, .odt, .docx, planilhas, etc.) e imagens grandes anexadas explicitamente
+      if (EXTENSOES_VALIDAS.test(filename) || (!isInlineImage && size >= 2048)) {
+        acumulador.push({
+          partId: part.partId || filename,
+          attachmentId,
+          filename,
+          mimeType,
+          size,
+          isInlineImage,
+        });
+      }
+    }
+
+    if (part.parts && part.parts.length > 0) {
+      coletarAnexosDePartes(part.parts, acumulador);
+    }
+  }
+
+  return acumulador;
+}
+
+function extrairResumoTextoEmail(
+  payload: gmail_v1.Schema$MessagePart | undefined
+): string {
+  if (!payload) return '';
+  if (payload.mimeType === 'text/plain' && payload.body?.data) {
+    return Buffer.from(payload.body.data, 'base64url')
+      .toString('utf-8')
+      .slice(0, 1500);
+  }
+  for (const p of payload.parts || []) {
+    const achou = extrairResumoTextoEmail(p);
+    if (achou) return achou;
+  }
+  return '';
+}
+
+export async function executarCicloArquivamentoAutomaticoGmail(params?: {
+  origem?: string;
+  maxMensagens?: number;
+}): Promise<{
+  executado: boolean;
+  mensagensAnalisadas: number;
+  arquivosArquivados: number;
+  pastasCriadasNestaRodada: number;
+  erro?: string;
+}> {
+  const st = getDaemonState();
+  if (st.emExecucao) {
+    return {
+      executado: false,
+      mensagensAnalisadas: 0,
+      arquivosArquivados: 0,
+      pastasCriadasNestaRodada: 0,
+      erro: 'Já existe uma verificação em andamento.',
+    };
+  }
+
+  const gmailConn = await verificarConexaoGmail();
+  if (!gmailConn.autorizado) {
+    st.ultimoErro = gmailConn.erro || 'Gmail ainda não autorizado.';
+    return {
+      executado: false,
+      mensagensAnalisadas: 0,
+      arquivosArquivados: 0,
+      pastasCriadasNestaRodada: 0,
+      erro: st.ultimoErro,
+    };
+  }
+
+  st.emExecucao = true;
+  let mensagensAnalisadas = 0;
+  let arquivosArquivados = 0;
+  let pastasCriadasNestaRodada = 0;
+
+  try {
+    const gmail = await getGmailClient();
+    const labelId = await obterOuCriarLabelGmail(gmail);
+    const startEpoch = obterStartEpochArquivoGeral();
+
+    const query = `has:attachment -label:${GMAIL_LABEL_ARQUIVADO} -in:trash -in:spam after:${startEpoch}`;
+    const listRes = await gmail.users.messages.list({
+      userId: 'me',
+      q: query,
+      maxResults: params?.maxMensagens || 20,
+    });
+
+    // Processa do mais antigo para o mais novo
+    const msgStubs = (listRes.data.messages || []).reverse();
+    const anoPadrao = obterAnoAtualSP();
+
+    for (const stub of msgStubs) {
+      if (!stub.id) continue;
+      mensagensAnalisadas++;
+
+      const msgRes = await gmail.users.messages.get({
+        userId: 'me',
+        id: stub.id,
+        format: 'full',
+      });
+
+      const msg = msgRes.data;
+      const headers = msg.payload?.headers || [];
+      const getHeader = (name: string) =>
+        headers.find((h) => (h.name || '').toLowerCase() === name.toLowerCase())
+          ?.value || '';
+
+      const assunto = getHeader('Subject') || '(Sem assunto)';
+      const remetente = getHeader('From') || '';
+      const dataEmail = msg.internalDate
+        ? new Date(Number(msg.internalDate)).toISOString()
+        : new Date().toISOString();
+      const anoEmail = msg.internalDate
+        ? new Date(Number(msg.internalDate)).getFullYear()
+        : anoPadrao;
+
+      const corpoResumo =
+        extrairResumoTextoEmail(msg.payload) || msg.snippet || '';
+      const anexos = coletarAnexosDePartes(
+        msg.payload?.parts ? msg.payload.parts : msg.payload ? [msg.payload] : []
+      );
+
+      if (anexos.length === 0) {
+        // Marca com a label para não reconsultar mensagem que só tinha assinatura inline
+        await gmail.users.messages.modify({
+          userId: 'me',
+          id: stub.id,
+          requestBody: { addLabelIds: [labelId] },
+        });
+        continue;
+      }
+
+      const nomesTodosAnexos = anexos.map((a) => a.filename);
+      let todosAnexosSalvos = true;
+
+      for (let idx = 0; idx < anexos.length; idx++) {
+        const anexo = anexos[idx];
+        const attachmentKey = `${stub.id}::${idx}::${anexo.filename}`;
+
+        if (verificarAttachmentJaArquivado(attachmentKey)) {
+          continue;
+        }
+
+        try {
+          const attRes = await gmail.users.messages.attachments.get({
+            userId: 'me',
+            messageId: stub.id,
+            id: anexo.attachmentId,
+          });
+
+          const rawBase64 = attRes.data.data;
+          if (!rawBase64) continue;
+          const fileBuffer = Buffer.from(rawBase64, 'base64url');
+
+          const irmaos = nomesTodosAnexos.filter((_, i) => i !== idx);
+
+          const decisao = await classificarDocumentoArquivoGeral({
+            nomeArquivo: anexo.filename,
+            mimeType: anexo.mimeType,
+            buffer: fileBuffer,
+            assuntoEmail: assunto,
+            remetenteEmail: remetente,
+            corpoEmailResumo: corpoResumo,
+            anoPadrao: anoEmail || anoPadrao,
+            nomesAnexosIrmaos: irmaos,
+          });
+
+          const caminhoResolvido = await resolverOuCriarCaminhoNoDrive({
+            baseFolderId: decisao.baseFolderId,
+            caminhoBase: decisao.caminhoBase,
+            subpastas: decisao.subpastas,
+            motivoArquivo: anexo.filename,
+            categoria: decisao.categoria,
+          });
+
+          if (caminhoResolvido.criouAlgumaPasta) {
+            pastasCriadasNestaRodada++;
+          }
+
+          const salvoDrive = await salvarArquivoGenericoNaPastaDoDrive({
+            folderId: caminhoResolvido.folderIdFinal,
+            nomeArquivo: anexo.filename,
+            mimeType: anexo.mimeType,
+            fileBuffer,
+          });
+
+          registrarItemArquivoGeral({
+            gmailMessageId: stub.id,
+            gmailThreadId: msg.threadId || null,
+            attachmentKey,
+            assuntoEmail: assunto,
+            remetenteEmail: remetente,
+            dataEmail,
+            nomeArquivo: anexo.filename,
+            mimeType: anexo.mimeType,
+            categoria: decisao.categoria,
+            metodoClassificacao: decisao.metodo,
+            justificativa: decisao.justificativa,
+            caminhoPastaDrive: caminhoResolvido.caminhoCompletoFinal,
+            folderIdDrive: caminhoResolvido.folderIdFinal,
+            fileIdDrive: salvoDrive.fileId,
+            fileUrlDrive: salvoDrive.fileUrl,
+            pastaNovaCriada: caminhoResolvido.criouAlgumaPasta,
+          });
+
+          arquivosArquivados++;
+        } catch (err) {
+          todosAnexosSalvos = false;
+          console.error(
+            `Erro ao arquivar anexo "${anexo.filename}" do e-mail ${stub.id}:`,
+            err
+          );
+        }
+      }
+
+      if (todosAnexosSalvos) {
+        await gmail.users.messages.modify({
+          userId: 'me',
+          id: stub.id,
+          requestBody: {
+            addLabelIds: [labelId],
+            removeLabelIds: ['UNREAD'],
+          },
+        });
+      }
+    }
+
+    st.ultimaVerificacaoEm = new Date().toISOString();
+    st.ultimoErro = null;
+    st.totalCiclos += 1;
+
+    if (arquivosArquivados > 0) {
+      gravarAuditLog({
+        usuario: 'robo-arquivo-geral',
+        modulo: 'ARQUIVO_GERAL_IA',
+        acao: 'CICLO_ARQUIVAMENTO_CONCLUIDO',
+        detalhes: `${arquivosArquivados} arquivo(s) arquivado(s) em ${mensagensAnalisadas} e-mail(s) | ${pastasCriadasNestaRodada} pasta(s) criada(s)`,
+      });
+    }
+
+    return {
+      executado: true,
+      mensagensAnalisadas,
+      arquivosArquivados,
+      pastasCriadasNestaRodada,
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Falha ao verificar caixa do Gmail.';
+    st.ultimoErro = msg;
+    st.ultimaVerificacaoEm = new Date().toISOString();
+    return {
+      executado: false,
+      mensagensAnalisadas,
+      arquivosArquivados,
+      pastasCriadasNestaRodada,
+      erro: msg,
+    };
+  } finally {
+    st.emExecucao = false;
+  }
+}
+
+export async function arquivarUploadAvulsoArquivoGeral(params: {
+  nomeArquivo: string;
+  mimeType: string;
+  buffer: Buffer;
+  assuntoContexto?: string;
+  usuario: string;
+}) {
+  const anoPadrao = obterAnoAtualSP();
+  const decisao = await classificarDocumentoArquivoGeral({
+    nomeArquivo: params.nomeArquivo,
+    mimeType: params.mimeType,
+    buffer: params.buffer,
+    assuntoEmail: params.assuntoContexto || 'Envio Manual / Teste de Classificação',
+    remetenteEmail: params.usuario,
+    corpoEmailResumo: '',
+    anoPadrao,
+    nomesAnexosIrmaos: [],
+  });
+
+  const caminhoResolvido = await resolverOuCriarCaminhoNoDrive({
+    baseFolderId: decisao.baseFolderId,
+    caminhoBase: decisao.caminhoBase,
+    subpastas: decisao.subpastas,
+    motivoArquivo: params.nomeArquivo,
+    categoria: decisao.categoria,
+  });
+
+  const salvo = await salvarArquivoGenericoNaPastaDoDrive({
+    folderId: caminhoResolvido.folderIdFinal,
+    nomeArquivo: params.nomeArquivo,
+    mimeType: params.mimeType,
+    fileBuffer: params.buffer,
+  });
+
+  const item = registrarItemArquivoGeral({
+    gmailMessageId: `manual-${Date.now()}`,
+    gmailThreadId: null,
+    attachmentKey: `manual::${Date.now()}::${params.nomeArquivo}`,
+    assuntoEmail: params.assuntoContexto || 'Envio Manual no Painel',
+    remetenteEmail: params.usuario,
+    dataEmail: new Date().toISOString(),
+    nomeArquivo: params.nomeArquivo,
+    mimeType: params.mimeType,
+    categoria: decisao.categoria,
+    metodoClassificacao: decisao.metodo,
+    justificativa: decisao.justificativa,
+    caminhoPastaDrive: caminhoResolvido.caminhoCompletoFinal,
+    folderIdDrive: caminhoResolvido.folderIdFinal,
+    fileIdDrive: salvo.fileId,
+    fileUrlDrive: salvo.fileUrl,
+    pastaNovaCriada: caminhoResolvido.criouAlgumaPasta,
+  });
+
+  return item;
+}
+
+export async function moverItemEEnsinarIA(params: {
+  itemId: number;
+  novoBaseFolderIdOuLink: string;
+  subpastasExtras?: string;
+  categoriaPersonalizada?: string;
+  descricaoPadraoMemoria?: string;
+  memorizarParaFuturos: boolean;
+}): Promise<void> {
+  const item = obterItemArquivoGeralPorId(params.itemId);
+  if (!item) {
+    throw new Error('Registro do arquivo não encontrado.');
+  }
+
+  const extraidoId = extrairIdPastaDrive(params.novoBaseFolderIdOuLink);
+  if (!extraidoId) {
+    throw new Error('Informe um link ou ID válido de pasta do Google Drive.');
+  }
+
+  const catalogo = await obterCatalogoPastasDrive();
+  const itemCat = catalogo.find((c) => c.id === extraidoId);
+  let caminhoBase = itemCat?.caminho || '';
+  if (!caminhoBase) {
+    const validada = await validarPastaDrive(extraidoId);
+    caminhoBase = validada.name;
+  }
+
+  const subpastas = (params.subpastasExtras || '')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const destino = await resolverOuCriarCaminhoNoDrive({
+    baseFolderId: extraidoId,
+    caminhoBase,
+    subpastas,
+    motivoArquivo: item.nomeArquivo,
+    categoria: params.categoriaPersonalizada || item.categoria,
+  });
+
+  await moverArquivoEntrePastasNoDrive({
+    fileId: item.fileIdDrive,
+    antigoFolderId: item.folderIdDrive,
+    novoFolderId: destino.folderIdFinal,
+  });
+
+  const novaCategoria = (
+    params.categoriaPersonalizada || item.categoria
+  ).toUpperCase();
+
+  atualizarDestinoItemArquivoGeral({
+    id: item.id,
+    categoria: novaCategoria,
+    caminhoPastaDrive: destino.caminhoCompletoFinal,
+    folderIdDrive: destino.folderIdFinal,
+    justificativa: `Movido e ensinado manualmente para ${destino.caminhoCompletoFinal}.`,
+  });
+
+  if (params.memorizarParaFuturos) {
+    const tokens = extrairTokensAssinaturaDocumento(
+      item.nomeArquivo,
+      item.assuntoEmail
+    );
+    const assinatura = tokens.slice(0, 5).join('_') || novaCategoria;
+    const subTemplate = subpastas
+      .map((s) => (/^20\d{2}$/.test(s) ? '{ano}' : s))
+      .join('/');
+
+    salvarMemoriaIAArquivoGeral({
+      assinaturaPadrao: assinatura,
+      palavrasChave: tokens.join(' '),
+      descricaoTipo:
+        params.descricaoPadraoMemoria?.trim() ||
+        `Regra ensinada a partir de "${item.nomeArquivo}"`,
+      exemploArquivo: item.nomeArquivo,
+      categoria: novaCategoria,
+      caminhoDestinoTemplate: [
+        caminhoBase,
+        ...(subTemplate ? [subTemplate] : []),
+      ].join('/'),
+      baseFolderId: extraidoId,
+      subpastaTemplate: subTemplate,
+      origem: 'ENSINADO_HUMANO',
+      confianca: 1.0,
+    });
+  }
+}
+
+export async function obterPainelArquivoGeral() {
+  iniciarDaemonArquivoGeral();
+  const st = getDaemonState();
+  const gmailStatus = await verificarConexaoGmail();
+  const geminiAtiva = Boolean(obterChaveGeminiConfigurada());
+  const startEpoch = obterStartEpochArquivoGeral();
+  const catalogo = await obterCatalogoPastasDrive();
+
+  return {
+    automacaoAtiva: isAutomacaoArquivoGeralHabilitada(),
+    intervaloMinutos: Math.round(INTERVALO_PADRAO_MS / 60000),
+    emExecucaoAgora: st.emExecucao,
+    ultimaVerificacaoEm: st.ultimaVerificacaoEm,
+    ultimoErro: st.ultimoErro,
+    totalCiclos: st.totalCiclos,
+    processandoAPartirDe: new Date(startEpoch * 1000).toISOString(),
+    gmailStatus,
+    geminiAtiva,
+    itensArquivados: listarItensArquivoGeral(200),
+    pastasCriadas: listarPastasCriadasArquivoGeral(120),
+    memoriaIA: listarMemoriaIAArquivoGeral(120),
+    catalogoPastas: catalogo,
+  };
+}
