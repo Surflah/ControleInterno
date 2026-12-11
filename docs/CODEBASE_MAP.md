@@ -16,7 +16,7 @@ Mapa arquitetural enxuto para navegação rápida com economia de tokens (`token
 ├── scripts/
 │   └── set-admin-password.ts                 # Utilitário CLI para troca rápida de senha admin
 └── src/
-    ├── instrumentation.ts                    # Hook Node.js de boot do Next.js (inicia daemon 24/7 do Arquivo Geral)
+    ├── instrumentation.ts                    # Hook Node.js de boot do Next.js (agenda verificador horário comercial do Arquivo Geral)
     ├── core/
     │   ├── types.ts                          # Interfaces de todos os módulos (Pareceres, PDF, Competências, Arquivo Geral IA)
     │   └── modules-registry.ts               # Catálogo modular da sidebar (expansível)

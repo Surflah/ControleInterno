@@ -30,10 +30,72 @@ import {
 import { extrairIdPastaDrive } from '@/lib/text-utils';
 
 const GMAIL_LABEL_ARQUIVADO = 'Arquivado-UCI';
-const INTERVALO_PADRAO_MS = 3 * 60 * 1000; // 3 minutos
+const INTERVALO_MINUTOS_COMERCIAL = 60; // 1 em 1 hora (Seg-Sex, 08:00 às 17:00)
+const DESCRICAO_AGENDA_COMERCIAL = 'Seg a Sex, das 08h às 17h (a cada 1h)';
+
+const MAPA_DIA_SEMANA: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+const fmtHoraSP = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Sao_Paulo',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+export function obterDiaHoraSP(data = new Date()): {
+  diaSemana: number;
+  hora: number;
+  minuto: number;
+} {
+  const partes = fmtHoraSP.formatToParts(data);
+  const wk = partes.find((p) => p.type === 'weekday')?.value || 'Sun';
+  const hr = Number(partes.find((p) => p.type === 'hour')?.value || '0');
+  const mn = Number(partes.find((p) => p.type === 'minute')?.value || '0');
+  return {
+    diaSemana: MAPA_DIA_SEMANA[wk] ?? 0,
+    hora: hr,
+    minuto: mn,
+  };
+}
+
+export function estaEmHorarioComercialSP(data = new Date()): boolean {
+  const { diaSemana, hora, minuto } = obterDiaHoraSP(data);
+  if (diaSemana < 1 || diaSemana > 5) return false;
+  if (hora < 8 || hora > 17) return false;
+  if (hora === 17 && minuto > 10) return false;
+  return true;
+}
+
+export function calcularProximaExecucaoComercial(agora = new Date()): Date {
+  const candidato = new Date(agora.getTime());
+  candidato.setUTCMinutes(0, 5, 0);
+  while (candidato.getTime() <= agora.getTime() + 1000) {
+    candidato.setTime(candidato.getTime() + 3600_000);
+  }
+
+  for (let i = 0; i < 120; i++) {
+    const { diaSemana, hora } = obterDiaHoraSP(candidato);
+    if (diaSemana >= 1 && diaSemana <= 5 && hora >= 8 && hora <= 17) {
+      return candidato;
+    }
+    candidato.setTime(candidato.getTime() + 3600_000);
+  }
+  return candidato;
+}
 
 interface DaemonState {
-  timer: ReturnType<typeof setInterval> | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  iniciado: boolean;
+  proximaVerificacaoEm: string | null;
   emExecucao: boolean;
   ultimaVerificacaoEm: string | null;
   ultimoErro: string | null;
@@ -44,6 +106,8 @@ const g = globalThis as unknown as { __uciArquivoDaemon?: DaemonState };
 if (!g.__uciArquivoDaemon) {
   g.__uciArquivoDaemon = {
     timer: null,
+    iniciado: false,
+    proximaVerificacaoEm: null,
     emExecucao: false,
     ultimaVerificacaoEm: null,
     ultimoErro: null,
@@ -62,9 +126,17 @@ export function isAutomacaoArquivoGeralHabilitada(): boolean {
 
 export function definirAutomacaoArquivoGeralAtiva(ativa: boolean): void {
   salvarSegredoInterno('ARQUIVO_GERAL_ATIVO', ativa ? '1' : '0');
-  if (ativa) {
-    iniciarDaemonArquivoGeral();
+  const st = getDaemonState();
+  if (!ativa) {
+    if (st.timer) {
+      clearTimeout(st.timer);
+      st.timer = null;
+    }
+    st.iniciado = false;
+    st.proximaVerificacaoEm = null;
+    return;
   }
+  agendarProximoCicloComercial();
 }
 
 export function obterStartEpochArquivoGeral(): number {
@@ -92,24 +164,56 @@ export function definirDataCorteInicialArquivoGeral(dataIsoOuEpoch: string): voi
   }
 }
 
+function agendarProximoCicloComercial(): void {
+  const st = getDaemonState();
+  if (st.timer) {
+    clearTimeout(st.timer);
+    st.timer = null;
+  }
+
+  if (!isAutomacaoArquivoGeralHabilitada()) {
+    st.proximaVerificacaoEm = null;
+    return;
+  }
+
+  const proxima = calcularProximaExecucaoComercial(new Date());
+  st.proximaVerificacaoEm = proxima.toISOString();
+  const restanteMs = Math.max(5_000, proxima.getTime() - Date.now());
+  // Dorme até o horário alvo (limitado a blocos de 6h para tolerar ajustes de relógio do SO)
+  const esperaMs = Math.min(restanteMs, 6 * 3600_000);
+
+  st.timer = setTimeout(async () => {
+    st.timer = null;
+    if (!isAutomacaoArquivoGeralHabilitada()) {
+      st.proximaVerificacaoEm = null;
+      return;
+    }
+
+    if (Date.now() < proxima.getTime() - 2_000) {
+      agendarProximoCicloComercial();
+      return;
+    }
+
+    if (estaEmHorarioComercialSP(new Date())) {
+      try {
+        await executarCicloArquivamentoAutomaticoGmail({
+          origem: 'HORARIO_COMERCIAL_1H',
+        });
+      } catch (err) {
+        console.error('Erro no ciclo horário comercial Arquivo Geral:', err);
+      }
+    }
+
+    agendarProximoCicloComercial();
+  }, esperaMs);
+}
+
 export function iniciarDaemonArquivoGeral(): void {
   const st = getDaemonState();
-  if (st.timer) return;
+  if (st.iniciado) return;
+  st.iniciado = true;
 
-  st.timer = setInterval(() => {
-    if (!isAutomacaoArquivoGeralHabilitada()) return;
-    executarCicloArquivamentoAutomaticoGmail({ origem: 'AUTOMATICO_24X7' }).catch(
-      (err) => {
-        console.error('Erro no ciclo automático Arquivo Geral:', err);
-      }
-    );
-  }, INTERVALO_PADRAO_MS);
-
-  // Dispara uma verificação inicial suave 8s após subir o servidor
-  setTimeout(() => {
-    if (!isAutomacaoArquivoGeralHabilitada()) return;
-    executarCicloArquivamentoAutomaticoGmail({ origem: 'BOOT' }).catch(() => {});
-  }, 8000);
+  agendarProximoCicloComercial();
 }
 
 async function obterOuCriarLabelGmail(gmail: gmail_v1.Gmail): Promise<string> {
@@ -584,7 +688,10 @@ export async function obterPainelArquivoGeral() {
 
   return {
     automacaoAtiva: isAutomacaoArquivoGeralHabilitada(),
-    intervaloMinutos: Math.round(INTERVALO_PADRAO_MS / 60000),
+    intervaloMinutos: INTERVALO_MINUTOS_COMERCIAL,
+    agendaDescricao: DESCRICAO_AGENDA_COMERCIAL,
+    emHorarioComercialAgora: estaEmHorarioComercialSP(new Date()),
+    proximaVerificacaoEm: st.proximaVerificacaoEm,
     emExecucaoAgora: st.emExecucao,
     ultimaVerificacaoEm: st.ultimaVerificacaoEm,
     ultimoErro: st.ultimoErro,

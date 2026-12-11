@@ -17,6 +17,9 @@ interface PastaCatalogoOption {
 interface PainelArquivoGeralData {
   automacaoAtiva: boolean;
   intervaloMinutos: number;
+  agendaDescricao?: string;
+  emHorarioComercialAgora?: boolean;
+  proximaVerificacaoEm?: string | null;
   emExecucaoAgora: boolean;
   ultimaVerificacaoEm: string | null;
   ultimoErro: string | null;
@@ -180,9 +183,12 @@ export default function GmailModule() {
 
   useEffect(() => {
     void carregarPainel(false);
+    // Atualiza silenciosamente a cada 5 minutos apenas se a aba estiver visível
     const timer = setInterval(() => {
-      void carregarPainel(true);
-    }, 30000);
+      if (document.visibilityState === 'visible') {
+        void carregarPainel(true);
+      }
+    }, 5 * 60 * 1000);
     return () => clearInterval(timer);
   }, [carregarPainel]);
 
@@ -565,7 +571,7 @@ export default function GmailModule() {
               </h2>
               {painel?.automacaoAtiva ? (
                 <span className="badge badge-ok">
-                  Automático 24/7 (a cada {painel.intervaloMinutos} min)
+                  Automático ({painel.agendaDescricao || 'Seg a Sex, 08h às 17h • a cada 1h'})
                 </span>
               ) : (
                 <span className="badge badge-warn">Automação Pausada</span>
@@ -616,7 +622,7 @@ export default function GmailModule() {
               disabled={alterandoAutomacao}
               onClick={alternarAutomacao}
             >
-              {painel?.automacaoAtiva ? 'Pausar Robô' : 'Ativar Robô 24/7'}
+              {painel?.automacaoAtiva ? 'Pausar Robô' : 'Ativar Robô (Seg–Sex 08h–17h)'}
             </button>
           </div>
         </div>
@@ -827,8 +833,9 @@ export default function GmailModule() {
                 : 'Aguardando Autorização'}
             </span>
             <span style={{ fontSize: '0.78rem', color: 'var(--ink-500)' }}>
-              Última checagem:{' '}
-              {formatarDataHora(painel?.ultimaVerificacaoEm)}
+              {painel?.proximaVerificacaoEm
+                ? `Próxima: ${formatarDataHora(painel.proximaVerificacaoEm)}`
+                : `Última: ${formatarDataHora(painel?.ultimaVerificacaoEm)}`}
             </span>
           </div>
         </div>
