@@ -4,17 +4,39 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { formatarCPF, validarCPF } from '@/lib/text-utils';
 import type { ParecerRHRegistro, PastaAnualParecer, TipoParecerRH } from '@/core/types';
 
-const CARGOS_SUGERIDOS = [
+const CARGOS_MASCULINOS = [
   'Assessor Parlamentar',
   'Assessor da Mesa Diretora',
-  'Assessora Jurídica',
+  'Assessor Jurídico',
   'Secretário Geral',
   'Diretor Legislativo',
   'Diretor Administrativo',
-  'Agente Administrativo I',
-  'Analista de Controle Interno',
   'Contador',
 ];
+
+const CARGOS_FEMININOS = [
+  'Assessora Parlamentar',
+  'Assessora da Mesa Diretora',
+  'Assessora Jurídica',
+  'Secretária Geral',
+  'Diretora Legislativa',
+  'Diretora Administrativa',
+  'Contadora',
+];
+
+const CARGOS_NEUTROS = ['Agente Administrativo I', 'Analista de Controle Interno'];
+
+const CARGO_OUTRO = '__OUTRO__';
+
+interface PessoaNomeada {
+  nome: string;
+  cpf: string;
+  cargo: string;
+  numeroParecerNomeacao: string;
+}
+
+const normalizarCargo = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
 export default function ParecerRhModule() {
   const [anoAtual, setAnoAtual] = useState<number>(new Date().getFullYear());
@@ -31,6 +53,10 @@ export default function ParecerRhModule() {
   const [nome, setNome] = useState('');
   const [cpf, setCpf] = useState('');
   const [cargo, setCargo] = useState('');
+  const [cargoModoOutro, setCargoModoOutro] = useState(false);
+  const [pessoasNomeadas, setPessoasNomeadas] = useState<PessoaNomeada[]>([]);
+  const [cargosUsados, setCargosUsados] = useState<string[]>([]);
+  const [pessoaNomeadaSel, setPessoaNomeadaSel] = useState('');
   const [usarSeqManual, setUsarSeqManual] = useState(false);
   const [seqManual, setSeqManual] = useState<string>('');
 
@@ -69,6 +95,12 @@ export default function ParecerRhModule() {
     }
     if (Array.isArray(data.historico)) {
       setHistorico(data.historico as ParecerRHRegistro[]);
+    }
+    if (Array.isArray(data.pessoasNomeadas)) {
+      setPessoasNomeadas(data.pessoasNomeadas as PessoaNomeada[]);
+    }
+    if (Array.isArray(data.cargosUsados)) {
+      setCargosUsados(data.cargosUsados as string[]);
     }
   }, []);
 
@@ -112,6 +144,38 @@ export default function ParecerRhModule() {
     return () => clearInterval(timer);
   }, [possuiAguardandoAssinatura, aplicarEstadoServidor]);
 
+  const padraoNormalizado = new Set(
+    [...CARGOS_MASCULINOS, ...CARGOS_FEMININOS, ...CARGOS_NEUTROS].map(normalizarCargo)
+  );
+  const cargosJaUsadosExtras = cargosUsados.filter(
+    (c) => !padraoNormalizado.has(normalizarCargo(c))
+  );
+
+  function definirCargoDaLista(valor: string) {
+    if (valor === CARGO_OUTRO) {
+      setCargoModoOutro(true);
+      setCargo('');
+      return;
+    }
+    setCargoModoOutro(false);
+    setCargo(valor);
+  }
+
+  function escolherPessoaNomeada(cpfEscolhido: string) {
+    setPessoaNomeadaSel(cpfEscolhido);
+    const pessoa = pessoasNomeadas.find((p) => p.cpf === cpfEscolhido);
+    if (!pessoa) return;
+    setNome(pessoa.nome);
+    setCpf(formatarCPF(pessoa.cpf));
+    if (pessoa.cargo) {
+      const conhecido =
+        padraoNormalizado.has(normalizarCargo(pessoa.cargo)) ||
+        cargosUsados.some((c) => normalizarCargo(c) === normalizarCargo(pessoa.cargo));
+      setCargoModoOutro(!conhecido);
+      setCargo(pessoa.cargo);
+    }
+  }
+
   function abrirModalPastaAno(deveReenviar: boolean) {
     setReenviarAposPasta(deveReenviar);
     setLinkPastaAno(pastaAnoAtual?.folderId || '');
@@ -123,6 +187,10 @@ export default function ParecerRhModule() {
 
     if (nome.trim().length < 3) {
       setErro('Digite o nome completo da pessoa.');
+      return;
+    }
+    if (cargo.trim().length < 3) {
+      setErro('Selecione o cargo na lista ou escolha "Outro cargo" e digite.');
       return;
     }
     if (!validarCPF(cpf)) {
@@ -172,6 +240,8 @@ export default function ParecerRhModule() {
       setNome('');
       setCpf('');
       setCargo('');
+      setCargoModoOutro(false);
+      setPessoaNomeadaSel('');
       setUsarSeqManual(false);
     } catch {
       setErro('Erro de comunicação com o servidor ao gerar o parecer.');
@@ -582,6 +652,31 @@ export default function ParecerRhModule() {
             </div>
           </div>
 
+          {/* Exoneração: escolher entre pessoas já nomeadas (preenche nome, CPF e cargo) */}
+          {tipo === 'EXONERACAO' && pessoasNomeadas.length > 0 && (
+            <div className="field">
+              <label htmlFor="parecer-pessoa-nomeada">
+                Escolher pessoa já nomeada (opcional)
+              </label>
+              <span className="hint">
+                Preenche nome, CPF e cargo automaticamente. Você também pode digitar os dados abaixo.
+              </span>
+              <select
+                id="parecer-pessoa-nomeada"
+                className="select"
+                value={pessoaNomeadaSel}
+                onChange={(e) => escolherPessoaNomeada(e.target.value)}
+              >
+                <option value="">— Selecionar pessoa nomeada —</option>
+                {pessoasNomeadas.map((p) => (
+                  <option key={p.cpf || p.nome} value={p.cpf}>
+                    {p.nome} • {p.cargo || 'sem cargo'} • Parecer {p.numeroParecerNomeacao}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* Nome e CPF */}
           <div
             style={{
@@ -625,7 +720,7 @@ export default function ParecerRhModule() {
             </div>
           </div>
 
-          {/* Cargo opcional + Ajuste opcional de número */}
+          {/* Cargo obrigatório + Ajuste opcional de número */}
           <div
             style={{
               display: 'grid',
@@ -635,24 +730,65 @@ export default function ParecerRhModule() {
             }}
           >
             <div className="field">
-              <label htmlFor="parecer-cargo">Cargo (Opcional)</label>
+              <label htmlFor="parecer-cargo">Cargo *</label>
               <span className="hint">
-                Se deixar em branco, o texto do parecer é adaptado automaticamente sem lacunas.
+                Selecione na lista (masculino ou feminino) ou escolha "Outro cargo" para digitar.
               </span>
-              <input
+              <select
                 id="parecer-cargo"
-                type="text"
-                list="lista-cargos-camara"
-                className="input"
-                placeholder="Opcional — Ex: Assessor Parlamentar"
-                value={cargo}
-                onChange={(e) => setCargo(e.target.value)}
-              />
-              <datalist id="lista-cargos-camara">
-                {CARGOS_SUGERIDOS.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
+                className="select"
+                required
+                value={cargoModoOutro ? CARGO_OUTRO : cargo}
+                onChange={(e) => definirCargoDaLista(e.target.value)}
+              >
+                <option value="" disabled>
+                  — Selecione o cargo —
+                </option>
+                <optgroup label="Masculino">
+                  {CARGOS_MASCULINOS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Feminino">
+                  {CARGOS_FEMININOS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Neutro">
+                  {CARGOS_NEUTROS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </optgroup>
+                {cargosJaUsadosExtras.length > 0 && (
+                  <optgroup label="Já usados em pareceres anteriores">
+                    {cargosJaUsadosExtras.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <option value={CARGO_OUTRO}>Outro cargo (digitar)…</option>
+              </select>
+              {cargoModoOutro && (
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Digite o cargo. Ex: Assessora de Imprensa"
+                  aria-label="Digite o cargo"
+                  autoFocus
+                  required
+                  minLength={3}
+                  value={cargo}
+                  onChange={(e) => setCargo(e.target.value)}
+                />
+              )}
             </div>
 
             <div className="field">

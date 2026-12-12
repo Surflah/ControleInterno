@@ -10,6 +10,8 @@ import {
 import {
   atualizarSequencialAno,
   gravarAuditLog,
+  listarCargosJaUtilizadosParecer,
+  listarPessoasNomeadasParaExoneracao,
   listarPareceresAguardandoAssinatura,
   listarPareceresRH,
   listarPastasAnuaisParecer,
@@ -203,6 +205,8 @@ export async function obterEstadoInicialParecerRH() {
     proximoNumero,
     itapoaSignBaseUrl: obterUrlPublicaDocumentoSGAD(0).replace(/\/documentos\/0$/, ''),
     historico: listarPareceresRH(80),
+    pessoasNomeadas: listarPessoasNomeadasParaExoneracao(),
+    cargosUsados: listarCargosJaUtilizadosParecer(),
   };
 }
 
@@ -235,6 +239,9 @@ export async function emitirParecerRH(params: {
 
   if (nomeLimpo.length < 3) {
     throw new Error('Informe o nome completo do servidor.');
+  }
+  if (cargoLimpo.length < 3) {
+    throw new Error('Informe o cargo (selecione na lista ou digite).');
   }
   if (cpfFormatado.replace(/\D/g, '').length !== 11) {
     throw new Error('Informe um CPF válido com 11 dígitos.');

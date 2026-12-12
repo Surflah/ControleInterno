@@ -674,6 +674,58 @@ export function listarPareceresRH(limite = 100): ParecerRHRegistro[] {
   return rows.map(mapParecerRow);
 }
 
+export interface PessoaNomeadaParaExoneracao {
+  nome: string;
+  cpf: string;
+  cargo: string;
+  numeroParecerNomeacao: string;
+}
+
+/**
+ * Pessoas cuja última movimentação nos pareceres foi uma NOMEAÇÃO
+ * (ou seja, ainda não exoneradas), para facilitar a emissão de exonerações.
+ */
+export function listarPessoasNomeadasParaExoneracao(): PessoaNomeadaParaExoneracao[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT nome_servidor, cpf, cargo, tipo, numero FROM pareceres_rh ORDER BY id ASC`
+    )
+    .all() as unknown as Array<{
+    nome_servidor: string;
+    cpf: string;
+    cargo: string;
+    tipo: string;
+    numero: string;
+  }>;
+
+  const ultimoPorCpf = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    const chave = (r.cpf || '').replace(/\D/g, '') || r.nome_servidor.toLowerCase();
+    ultimoPorCpf.set(chave, r);
+  }
+
+  return Array.from(ultimoPorCpf.values())
+    .filter((r) => r.tipo === 'NOMEACAO')
+    .map((r) => ({
+      nome: r.nome_servidor,
+      cpf: r.cpf,
+      cargo: r.cargo || '',
+      numeroParecerNomeacao: r.numero,
+    }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+export function listarCargosJaUtilizadosParecer(): string[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT TRIM(cargo) AS cargo FROM pareceres_rh WHERE TRIM(cargo) <> '' ORDER BY cargo COLLATE NOCASE`
+    )
+    .all() as unknown as Array<{ cargo: string }>;
+  return rows.map((r) => r.cargo);
+}
+
 export function obterParecerRHPorId(id: number): ParecerRHRegistro | null {
   const db = getDb();
   const row = db
