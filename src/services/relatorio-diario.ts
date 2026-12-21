@@ -1,6 +1,7 @@
 import {
   atualizarStatusRelatorioDiario,
   coletarAtividadesReaisDoDia,
+  limparNotasDiaRelatorio,
   obterRelatorioDiarioPorData,
   obterRelatorioDiarioPorId,
   obterSegredoInterno,
@@ -639,6 +640,9 @@ export async function enviarRelatorioAoGoogleForms(
       enviadoEm: new Date().toISOString(),
       erroEnvio: null,
     })!;
+
+    // Limpa automaticamente as anotações temporárias do expediente após envio confirmado
+    limparNotasDiaRelatorio(rel.dataIso);
 
     await enviarPushParaTodosDispositivos({
       title: 'Relatório Diário enviado com sucesso',

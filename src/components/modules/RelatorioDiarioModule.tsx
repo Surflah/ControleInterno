@@ -1,7 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import type { ModalidadeJornada, RelatorioDiarioRegistro } from '@/core/types';
+import type {
+  ModalidadeJornada,
+  NotaDiariaRelatorio,
+  RelatorioDiarioRegistro,
+} from '@/core/types';
 
 interface AtividadeItem {
   fonte: string;
@@ -17,6 +21,7 @@ interface EstadoRelatorioData {
   incluirComissoesSugerido: boolean;
   relatorioAtual: RelatorioDiarioRegistro | null;
   atividadesHoje: AtividadeItem[];
+  notasDoDia: NotaDiariaRelatorio[];
   historico: RelatorioDiarioRegistro[];
   recessoGeral: boolean;
   recessoParlamentar: boolean;
@@ -59,6 +64,10 @@ export default function RelatorioDiarioModule() {
   const [incluirComissoes, setIncluirComissoes] = useState(false);
   const [notasManuais, setNotasManuais] = useState('');
   const [textoRelatorio, setTextoRelatorio] = useState('');
+
+  // Anotações persistentes salvas ao longo do expediente
+  const [novaNotaTexto, setNovaNotaTexto] = useState('');
+  const [salvandoNota, setSalvandoNota] = useState(false);
 
   const [gerandoIA, setGerandoIA] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -135,6 +144,60 @@ export default function RelatorioDiarioModule() {
               ? 'Recesso Parlamentar ativado (sem sessões de Seg/Ter até fevereiro).'
               : 'Recesso Parlamentar desativado (sessões de Seg/Ter reativadas).',
       });
+    }
+  }
+
+  async function adicionarNota(e: React.FormEvent) {
+    e.preventDefault();
+    if (novaNotaTexto.trim().length < 3) return;
+    setSalvandoNota(true);
+    setMensagem(null);
+    try {
+      const res = await fetch('/api/relatorio-diario', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ADICIONAR_NOTA_DIA',
+          dataIso,
+          texto: novaNotaTexto.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setMensagem({ tipo: 'err', texto: data.error || 'Erro ao salvar anotação.' });
+        return;
+      }
+      setNovaNotaTexto('');
+      aplicarEstado(data);
+      setMensagem({
+        tipo: 'ok',
+        texto: 'Anotação salva! Ela será incluída automaticamente no relatório e limpa após o envio.',
+      });
+    } finally {
+      setSalvandoNota(false);
+    }
+  }
+
+  async function removerNota(id: number) {
+    const res = await fetch('/api/relatorio-diario', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'REMOVER_NOTA_DIA', id, dataIso }),
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) aplicarEstado(data);
+  }
+
+  async function limparTodasNotas() {
+    const res = await fetch('/api/relatorio-diario', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'LIMPAR_NOTAS_DIA', dataIso }),
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      aplicarEstado(data);
+      setMensagem({ tipo: 'ok', texto: 'Lista de anotações do dia limpa.' });
     }
   }
 
@@ -512,6 +575,112 @@ export default function RelatorioDiarioModule() {
           </label>
         </div>
 
+        {/* Anotações do Expediente (persistentes no servidor, limpas automaticamente após envio) */}
+        <div
+          style={{
+            padding: '16px',
+            borderRadius: '14px',
+            background: '#f0f9ff',
+            border: '1px solid #bae6fd',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#0c4a6e' }}>
+                Anotações do Expediente (atividades fora do sistema)
+              </div>
+              <div style={{ fontSize: '0.8rem', color: '#0369a1' }}>
+                Salve durante o dia tudo o que o sistema não rastreia (reuniões, ligações,
+                atendimentos, conferências físicas). A IA inclui automaticamente no relatório e a
+                lista é <strong>limpa sozinha</strong> após o envio ao Google Forms.
+              </div>
+            </div>
+            {(estado?.notasDoDia?.length ?? 0) > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={limparTodasNotas}
+              >
+                Limpar lista
+              </button>
+            )}
+          </div>
+
+          <form
+            onSubmit={adicionarNota}
+            style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}
+          >
+            <input
+              id="rel-notas"
+              type="text"
+              className="input"
+              style={{ flex: '1 1 260px', background: '#ffffff' }}
+              placeholder="Ex.: Reunião com a Contabilidade sobre LRF (pressione Enter para salvar)"
+              aria-label="Nova anotação do expediente"
+              value={novaNotaTexto}
+              onChange={(e) => setNovaNotaTexto(e.target.value)}
+              minLength={3}
+              required
+            />
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={salvandoNota || novaNotaTexto.trim().length < 3}
+            >
+              {salvandoNota ? 'Salvando...' : 'Salvar Anotação'}
+            </button>
+          </form>
+
+          {(estado?.notasDoDia?.length ?? 0) > 0 && (
+            <ul
+              style={{
+                listStyle: 'none',
+                margin: 0,
+                padding: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              {estado!.notasDoDia.map((n) => (
+                <li
+                  key={n.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    padding: '8px 12px',
+                    borderRadius: '10px',
+                    background: '#ffffff',
+                    border: '1px solid #e0f2fe',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <span className="mono" style={{ color: '#0284c7', fontWeight: 700, marginRight: '8px' }}>
+                      {n.horaRegistro}
+                    </span>
+                    <span style={{ color: 'var(--ink-900)' }}>{n.texto}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '4px 8px' }}
+                    aria-label="Remover anotação"
+                    onClick={() => removerNota(n.id)}
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         {/* Atividades coletadas automaticamente hoje */}
         <div
           style={{
@@ -522,7 +691,7 @@ export default function RelatorioDiarioModule() {
           }}
         >
           <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '6px' }}>
-            Atividades detectadas automaticamente no sistema em {dataIso ? fmtDataBR(dataIso) : 'hoje'} (
+            Tudo que a IA vai considerar em {dataIso ? fmtDataBR(dataIso) : 'hoje'} (
             {estado?.atividadesHoje.length ?? 0}):
           </div>
           {estado?.atividadesHoje.length ? (
@@ -535,22 +704,10 @@ export default function RelatorioDiarioModule() {
             </ul>
           ) : (
             <div style={{ fontSize: '0.82rem', color: 'var(--ink-500)' }}>
-              Nenhuma movimentação automática hoje — a IA incluirá atividades de organização do
-              Arquivo Geral (PDFs assinados / ODF).
+              Nenhuma movimentação automática ou anotação hoje — a IA incluirá atividades de
+              organização do Arquivo Geral (PDFs assinados / ODF).
             </div>
           )}
-        </div>
-
-        <div className="field">
-          <label htmlFor="rel-notas">Anotações extras para a IA incluir (opcional)</label>
-          <input
-            id="rel-notas"
-            type="text"
-            className="input"
-            placeholder="Ex.: Reunião com a Contabilidade sobre LRF; conferência de contrato..."
-            value={notasManuais}
-            onChange={(e) => setNotasManuais(e.target.value)}
-          />
         </div>
 
         <div>

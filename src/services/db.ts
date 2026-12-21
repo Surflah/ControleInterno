@@ -15,6 +15,7 @@ import type {
   LoteDivisaoPDF,
   MetodoClassificacaoArquivo,
   ModalidadeJornada,
+  NotaDiariaRelatorio,
   ParecerRHRegistro,
   PastaAnualParecer,
   PushSubscriptionRegistro,
@@ -269,6 +270,16 @@ export function getDb(): DatabaseSync {
       user_agent TEXT,
       criado_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS relatorio_diario_notas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      data_iso TEXT NOT NULL,
+      hora_registro TEXT NOT NULL,
+      texto TEXT NOT NULL,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_relatorio_notas_data ON relatorio_diario_notas(data_iso, id ASC);
   `);
 
   seedInitialData(db);
@@ -2033,6 +2044,15 @@ export function coletarAtividadesReaisDoDia(dataIso: string): AtividadeColetadaD
     });
   }
 
+  // 5) Anotações registradas pelo servidor ao longo do expediente
+  const notas = listarNotasDiaRelatorio(dataIso);
+  for (const n of notas) {
+    itens.push({
+      fonte: 'Anotação do Dia',
+      descricao: `[${n.horaRegistro}] ${n.texto}`,
+    });
+  }
+
   return itens;
 }
 
@@ -2093,4 +2113,78 @@ export function listarPushSubscriptions(): PushSubscriptionRegistro[] {
     userAgent: r.user_agent ?? null,
     criadoEm: r.criado_em,
   }));
+}
+
+// ======================= ANOTAÇÕES DO EXPEDIENTE (RELATÓRIO DIÁRIO) =======================
+
+export function listarNotasDiaRelatorio(dataIso: string): NotaDiariaRelatorio[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, data_iso, hora_registro, texto, criado_em
+       FROM relatorio_diario_notas
+       WHERE data_iso = ?
+       ORDER BY id ASC`
+    )
+    .all(dataIso) as Array<{
+    id: number;
+    data_iso: string;
+    hora_registro: string;
+    texto: string;
+    criado_em: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    dataIso: r.data_iso,
+    horaRegistro: r.hora_registro,
+    texto: r.texto,
+    criadoEm: r.criado_em,
+  }));
+}
+
+export function adicionarNotaDiaRelatorio(
+  dataIso: string,
+  horaRegistro: string,
+  texto: string
+): NotaDiariaRelatorio {
+  const db = getDb();
+  const res = db
+    .prepare(
+      `INSERT INTO relatorio_diario_notas (data_iso, hora_registro, texto)
+       VALUES (?, ?, ?)`
+    )
+    .run(dataIso, horaRegistro.trim(), texto.trim());
+  const row = db
+    .prepare(
+      `SELECT id, data_iso, hora_registro, texto, criado_em
+       FROM relatorio_diario_notas WHERE id = ?`
+    )
+    .get(Number(res.lastInsertRowid)) as {
+    id: number;
+    data_iso: string;
+    hora_registro: string;
+    texto: string;
+    criado_em: string;
+  };
+  return {
+    id: row.id,
+    dataIso: row.data_iso,
+    horaRegistro: row.hora_registro,
+    texto: row.texto,
+    criadoEm: row.criado_em,
+  };
+}
+
+export function removerNotaDiaRelatorio(id: number): void {
+  const db = getDb();
+  db.prepare(`DELETE FROM relatorio_diario_notas WHERE id = ?`).run(id);
+}
+
+export function limparNotasDiaRelatorio(dataIso: string): void {
+  const db = getDb();
+  db.prepare(`DELETE FROM relatorio_diario_notas WHERE data_iso = ?`).run(dataIso);
+  db.prepare(`UPDATE relatorios_diarios SET notas_manuais = '' WHERE data_iso = ?`).run(
+    dataIso
+  );
 }

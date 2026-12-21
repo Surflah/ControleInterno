@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auditarAcao, exigirSessaoServidor } from '@/lib/auth-server';
 import {
+  adicionarNotaDiaRelatorio,
   coletarAtividadesReaisDoDia,
+  limparNotasDiaRelatorio,
+  listarNotasDiaRelatorio,
   listarRelatoriosDiariosRecentes,
   obterRelatorioDiarioPorData,
   obterRelatorioDiarioPorId,
+  removerNotaDiaRelatorio,
   upsertRelatorioDiario,
 } from '@/services/db';
 import {
@@ -39,6 +43,7 @@ function montarEstado(dataIsoOverride?: string) {
     incluirComissoesSugerido: diaSemanaAlvo === 2 && !recessoParlamentar,
     relatorioAtual: obterRelatorioDiarioPorData(dataAlvo),
     atividadesHoje: coletarAtividadesReaisDoDia(dataAlvo),
+    notasDoDia: listarNotasDiaRelatorio(dataAlvo),
     historico: listarRelatoriosDiariosRecentes(30),
     recessoGeral: isModoRecessoGeralAtivo(),
     recessoParlamentar,
@@ -71,6 +76,31 @@ export async function POST(req: NextRequest) {
       typeof body.dataIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dataIso)
         ? body.dataIso
         : hoje.dataIso;
+
+    if (action === 'ADICIONAR_NOTA_DIA') {
+      const texto = String(body.texto || '').trim();
+      if (texto.length < 3) {
+        return NextResponse.json(
+          { ok: false, error: 'Escreva pelo menos 3 caracteres para salvar a anotação.' },
+          { status: 400 }
+        );
+      }
+      const agoraSP = obterDataAtualSP();
+      const horaRegistro = `${String(agoraSP.hora).padStart(2, '0')}:${String(agoraSP.minuto).padStart(2, '0')}`;
+      adicionarNotaDiaRelatorio(dataIso, horaRegistro, texto);
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
+    }
+
+    if (action === 'REMOVER_NOTA_DIA') {
+      const id = Number(body.id);
+      if (id) removerNotaDiaRelatorio(id);
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
+    }
+
+    if (action === 'LIMPAR_NOTAS_DIA') {
+      limparNotasDiaRelatorio(dataIso);
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
+    }
 
     if (action === 'GERAR_RASCUNHO') {
       const modalidade: ModalidadeJornada | undefined =

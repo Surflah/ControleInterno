@@ -279,3 +279,11 @@ export interface PushSubscriptionRegistro {
   userAgent: string | null;
   criadoEm: string;
 }
+
+export interface NotaDiariaRelatorio {
+  id: number;
+  dataIso: string;
+  horaRegistro: string;
+  texto: string;
+  criadoEm: string;
+}
