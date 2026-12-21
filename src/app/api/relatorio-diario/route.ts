@@ -1,0 +1,282 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { auditarAcao, exigirSessaoServidor } from '@/lib/auth-server';
+import {
+  coletarAtividadesReaisDoDia,
+  listarRelatoriosDiariosRecentes,
+  obterRelatorioDiarioPorData,
+  obterRelatorioDiarioPorId,
+  upsertRelatorioDiario,
+} from '@/services/db';
+import {
+  definirFlagsRecesso,
+  enviarRelatorioAoGoogleForms,
+  gerarOuAtualizarRascunhoRelatorioDiario,
+  GOOGLE_FORMS_URL,
+  isModoRecessoGeralAtivo,
+  isModoRecessoParlamentarAtivo,
+  isSessaoFormsConfigurada,
+  modalidadePadraoPorDia,
+  obterDataAtualSP,
+  obterDiaSemanaDeDataIso,
+  salvarCookieSessaoForms,
+  sortearHorarioQuebradoDia,
+  testarSessaoGoogleForms,
+} from '@/services/relatorio-diario';
+import type { ModalidadeJornada } from '@/core/types';
+
+function montarEstado(dataIsoOverride?: string) {
+  const hoje = obterDataAtualSP();
+  const dataAlvo = dataIsoOverride || hoje.dataIso;
+  const diaSemanaAlvo = obterDiaSemanaDeDataIso(dataAlvo);
+  const recessoParlamentar = isModoRecessoParlamentarAtivo();
+
+  return {
+    hojeDataIso: hoje.dataIso,
+    dataAlvo,
+    diaSemanaAlvo,
+    modalidadeSugerida: modalidadePadraoPorDia(diaSemanaAlvo),
+    incluirTransmissaoSugerido: diaSemanaAlvo === 1 && !recessoParlamentar,
+    incluirComissoesSugerido: diaSemanaAlvo === 2 && !recessoParlamentar,
+    relatorioAtual: obterRelatorioDiarioPorData(dataAlvo),
+    atividadesHoje: coletarAtividadesReaisDoDia(dataAlvo),
+    historico: listarRelatoriosDiariosRecentes(30),
+    recessoGeral: isModoRecessoGeralAtivo(),
+    recessoParlamentar,
+    sessaoFormsConfigurada: isSessaoFormsConfigurada(),
+    googleFormsUrl: GOOGLE_FORMS_URL,
+  };
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    await exigirSessaoServidor();
+    const dataParam = req.nextUrl.searchParams.get('data') || undefined;
+    return NextResponse.json({ ok: true, ...montarEstado(dataParam) });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro ao carregar relatório diário.';
+    return NextResponse.json(
+      { ok: false, error: msg },
+      { status: msg === 'NAO_AUTENTICADO' ? 401 : 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const sessao = await exigirSessaoServidor();
+    const body = await req.json();
+    const action = String(body.action || '');
+    const hoje = obterDataAtualSP();
+    const dataIso =
+      typeof body.dataIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dataIso)
+        ? body.dataIso
+        : hoje.dataIso;
+
+    if (action === 'GERAR_RASCUNHO') {
+      const modalidade: ModalidadeJornada | undefined =
+        body.modalidade === 'Remota'
+          ? 'Remota'
+          : body.modalidade === 'Presencial'
+            ? 'Presencial'
+            : undefined;
+
+      await gerarOuAtualizarRascunhoRelatorioDiario({
+        dataIso,
+        modalidade,
+        chefiaImediata: body.chefiaImediata ? String(body.chefiaImediata) : undefined,
+        incluirTransmissaoSessao:
+          typeof body.incluirTransmissaoSessao === 'boolean'
+            ? body.incluirTransmissaoSessao
+            : undefined,
+        incluirComissoes:
+          typeof body.incluirComissoes === 'boolean' ? body.incluirComissoes : undefined,
+        notasManuais:
+          typeof body.notasManuais === 'string' ? body.notasManuais : undefined,
+        notificarPush: false,
+      });
+
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
+    }
+
+    if (action === 'SALVAR_EDICAO' || action === 'APROVAR_AGENDAR') {
+      const diaSemana = obterDiaSemanaDeDataIso(dataIso);
+      const recessoParl = isModoRecessoParlamentarAtivo();
+      const existente = obterRelatorioDiarioPorData(dataIso);
+      const modalidade: ModalidadeJornada =
+        body.modalidade === 'Remota' ? 'Remota' : 'Presencial';
+      const texto = String(body.textoRelatorio || '').trim();
+      if (action === 'APROVAR_AGENDAR' && texto.length < 15) {
+        return NextResponse.json(
+          { ok: false, error: 'Gere ou escreva o texto do relatório antes de aprovar.' },
+          { status: 400 }
+        );
+      }
+
+      const horarioAgendadoIso =
+        typeof body.horarioAgendadoIso === 'string' && body.horarioAgendadoIso
+          ? body.horarioAgendadoIso
+          : existente?.horarioAgendadoIso ||
+            sortearHorarioQuebradoDia(dataIso, diaSemana, recessoParl);
+
+      const saved = upsertRelatorioDiario({
+        dataIso,
+        diaSemana,
+        modalidade,
+        chefiaImediata: String(body.chefiaImediata || 'Presidente').trim() || 'Presidente',
+        incluirTransmissaoSessao: Boolean(body.incluirTransmissaoSessao),
+        incluirComissoes: Boolean(body.incluirComissoes),
+        atividadesColetadasJson:
+          existente?.atividadesColetadasJson ||
+          JSON.stringify(coletarAtividadesReaisDoDia(dataIso)),
+        notasManuais: String(body.notasManuais || ''),
+        textoRelatorio: texto,
+        status:
+          action === 'APROVAR_AGENDAR'
+            ? 'APROVADO_AGENDADO'
+            : existente?.status === 'ENVIADO'
+              ? 'ENVIADO'
+              : 'RASCUNHO',
+        horarioAgendadoIso,
+        aprovadoEm:
+          action === 'APROVAR_AGENDAR' ? new Date().toISOString() : existente?.aprovadoEm,
+        enviadoEm: existente?.enviadoEm ?? null,
+        erroEnvio: null,
+      });
+
+      if (action === 'APROVAR_AGENDAR') {
+        await auditarAcao({
+          usuario: sessao.username,
+          modulo: 'RELATORIO_DIARIO',
+          acao: 'RELATORIO_APROVADO_AGENDADO',
+          detalhes: `${dataIso} (${modalidade}) agendado para ${saved.horarioAgendadoIso}`,
+        });
+      }
+
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
+    }
+
+    if (action === 'SORTEAR_HORARIO') {
+      const diaSemana = obterDiaSemanaDeDataIso(dataIso);
+      const recessoParl = isModoRecessoParlamentarAtivo();
+      const novoHorario = sortearHorarioQuebradoDia(dataIso, diaSemana, recessoParl);
+      const existente = obterRelatorioDiarioPorData(dataIso);
+      if (existente) {
+        upsertRelatorioDiario({
+          ...existente,
+          horarioAgendadoIso: novoHorario,
+        });
+      }
+      return NextResponse.json({
+        ok: true,
+        novoHorario,
+        ...montarEstado(dataIso),
+      });
+    }
+
+    if (action === 'APROVAR_ENVIAR_AGORA') {
+      const diaSemana = obterDiaSemanaDeDataIso(dataIso);
+      const recessoParl = isModoRecessoParlamentarAtivo();
+      const existente = obterRelatorioDiarioPorData(dataIso);
+      const modalidade: ModalidadeJornada =
+        body.modalidade === 'Remota' ? 'Remota' : 'Presencial';
+      const texto = String(body.textoRelatorio || existente?.textoRelatorio || '').trim();
+      if (texto.length < 15) {
+        return NextResponse.json(
+          { ok: false, error: 'Gere ou escreva o texto do relatório antes de enviar.' },
+          { status: 400 }
+        );
+      }
+
+      const saved = upsertRelatorioDiario({
+        dataIso,
+        diaSemana,
+        modalidade,
+        chefiaImediata: String(body.chefiaImediata || 'Presidente').trim() || 'Presidente',
+        incluirTransmissaoSessao: Boolean(body.incluirTransmissaoSessao),
+        incluirComissoes: Boolean(body.incluirComissoes),
+        atividadesColetadasJson:
+          existente?.atividadesColetadasJson ||
+          JSON.stringify(coletarAtividadesReaisDoDia(dataIso)),
+        notasManuais: String(body.notasManuais || ''),
+        textoRelatorio: texto,
+        status: 'APROVADO_AGENDADO',
+        horarioAgendadoIso:
+          existente?.horarioAgendadoIso ||
+          sortearHorarioQuebradoDia(dataIso, diaSemana, recessoParl),
+        aprovadoEm: new Date().toISOString(),
+        enviadoEm: existente?.enviadoEm ?? null,
+        erroEnvio: null,
+      });
+
+      const rel = await enviarRelatorioAoGoogleForms(saved.id);
+      await auditarAcao({
+        usuario: sessao.username,
+        modulo: 'RELATORIO_DIARIO',
+        acao: 'RELATORIO_ENVIADO_GOOGLE_FORMS',
+        detalhes: `${rel.dataIso} (${rel.modalidade}) enviado ao Google Forms.`,
+      });
+
+      return NextResponse.json({ ok: true, enviado: rel, ...montarEstado(dataIso) });
+    }
+
+    if (action === 'REENVIAR_ID') {
+      const id = Number(body.id);
+      const existing = obterRelatorioDiarioPorId(id);
+      if (!existing) {
+        return NextResponse.json({ ok: false, error: 'Relatório não encontrado.' }, { status: 404 });
+      }
+      const rel = await enviarRelatorioAoGoogleForms(id);
+      return NextResponse.json({ ok: true, enviado: rel, ...montarEstado(rel.dataIso) });
+    }
+
+    if (action === 'ATUALIZAR_RECESSO') {
+      definirFlagsRecesso({
+        recessoGeral:
+          typeof body.recessoGeral === 'boolean' ? body.recessoGeral : undefined,
+        recessoParlamentar:
+          typeof body.recessoParlamentar === 'boolean'
+            ? body.recessoParlamentar
+            : undefined,
+      });
+      await auditarAcao({
+        usuario: sessao.username,
+        modulo: 'RELATORIO_DIARIO',
+        acao: 'RECESSO_ATUALIZADO',
+        detalhes: `recessoGeral=${isModoRecessoGeralAtivo()} | recessoParlamentar=${isModoRecessoParlamentarAtivo()}`,
+      });
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
+    }
+
+    if (action === 'SALVAR_COOKIE_FORMS') {
+      const rawCookie = String(body.cookie || '');
+      const teste = await testarSessaoGoogleForms(rawCookie);
+      if (!teste.ok) {
+        return NextResponse.json(
+          { ok: false, error: teste.erro || 'Cookie inválido para o Google Forms.' },
+          { status: 400 }
+        );
+      }
+      salvarCookieSessaoForms(rawCookie);
+      await auditarAcao({
+        usuario: sessao.username,
+        modulo: 'RELATORIO_DIARIO',
+        acao: 'COOKIE_GOOGLE_FORMS_CONFIGURADO',
+        detalhes: `Sessão validada (${teste.emailDetectado || 'flavio@camaraitapoa.sc.gov.br'})`,
+      });
+      return NextResponse.json({ ok: true, teste, ...montarEstado(dataIso) });
+    }
+
+    if (action === 'TESTAR_COOKIE_FORMS') {
+      const teste = await testarSessaoGoogleForms();
+      return NextResponse.json({ ok: true, teste, ...montarEstado(dataIso) });
+    }
+
+    return NextResponse.json({ ok: false, error: 'Ação inválida.' }, { status: 400 });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro no relatório diário.';
+    return NextResponse.json(
+      { ok: false, error: msg },
+      { status: msg === 'NAO_AUTENTICADO' ? 401 : 400 }
+    );
+  }
+}

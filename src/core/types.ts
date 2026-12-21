@@ -195,3 +195,87 @@ export interface ArquivoMemoriaIARegistro {
   vezesUsado: number;
   atualizadoEm: string;
 }
+
+// ======================= ALERTAS, TAREFAS & DIÁRIAS 2.0 =======================
+
+export type AlertaOrigem =
+  | 'EMAIL_FLAVIO'
+  | 'EMAIL_CONTROLE'
+  | 'DIARIA'
+  | 'MANUAL'
+  | 'RELATORIO_DIARIO';
+
+export type AlertaPrioridade = 'ALTA' | 'MEDIA' | 'BAIXA';
+
+export type AlertaStatus = 'PENDENTE' | 'CONCLUIDO' | 'ARQUIVADO';
+
+export interface AlertaUciRegistro {
+  id: number;
+  chaveDedup: string;
+  origem: AlertaOrigem;
+  prioridade: AlertaPrioridade;
+  status: AlertaStatus;
+  titulo: string;
+  descricao: string;
+  acaoSugerida: string;
+  prazo: string | null;
+  linkExterno: string | null;
+  referenciaExterna: string | null;
+  contaEmail: string | null;
+  notificadoPush: boolean;
+  criadoEm: string;
+  concluidoEm: string | null;
+}
+
+// ======================= RELATÓRIO DIÁRIO (IA -> GOOGLE FORMS) =======================
+
+export type RelatorioDiarioStatus =
+  | 'RASCUNHO'
+  | 'APROVADO_AGENDADO'
+  | 'ENVIADO'
+  | 'ERRO_ENVIO';
+
+export type ModalidadeJornada = 'Presencial' | 'Remota';
+
+export interface RelatorioDiarioRegistro {
+  id: number;
+  dataIso: string; // YYYY-MM-DD
+  diaSemana: number; // 0=Dom .. 6=Sab
+  modalidade: ModalidadeJornada;
+  chefiaImediata: string;
+  incluirTransmissaoSessao: boolean;
+  incluirComissoes: boolean;
+  atividadesColetadasJson: string;
+  notasManuais: string;
+  textoRelatorio: string;
+  status: RelatorioDiarioStatus;
+  horarioAgendadoIso: string | null;
+  aprovadoEm: string | null;
+  enviadoEm: string | null;
+  erroEnvio: string | null;
+  criadoEm: string;
+  atualizadoEm: string;
+}
+
+export interface ConfiguracaoRotinaDiaria {
+  recessoGeral: boolean;
+  recessoParlamentar: boolean;
+  sessaoFormsConfigurada: boolean;
+  ultimaVerificacaoAlertasEm: string | null;
+  ultimoStatusDiarias: {
+    ok: boolean;
+    pendentes: number;
+    erro?: string;
+    verificadoEm?: string;
+  } | null;
+}
+
+export interface PushSubscriptionRegistro {
+  id: number;
+  usuario: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string | null;
+  criadoEm: string;
+}

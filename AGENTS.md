@@ -14,6 +14,11 @@ Ative sob demanda as skills do projeto em `.agents/skills/` (além das skills gl
 - `frontend-excellence`: Design system institucional da Unidade de Controle Interno (paleta Azul-Marinho & Esmeralda Institucional, tipografia `Plus Jakarta Sans` + `JetBrains Mono`, modais `<dialog>` nativos, validação `:user-invalid`, tabelas responsivas com `@container` e fluxo interativo de upload/revisão de PDFs).
 - `clean-architecture`: Arquitetura modular em Next.js 15 (App Router) + TypeScript estrito + SQLite nativo (`node:sqlite` WAL), autenticação `scrypt` + sessão JWT `HttpOnly`, trilha de auditoria (`audit_logs`) e escalabilidade limpa para novos módulos futuros do Controle Interno.
 - `controle-interno-domain`: Regras de negócio dos módulos (Pareceres RH de Nomeação/Exoneração com numeração anual automática, data atual automática e pasta anual do Drive; Divisor Inteligente Unicode e Multi-página de Holerites e Espelhos Ponto com criação/vínculo de pastas no Drive; Automação de Anexos do Gmail).
+- `frontend-design`: Diretrizes de alto rigor visual e hierarquia de interface (de `sickn33/agentic-awesome-skills`).
+- `tokenleak`: Regras enxutas de economia de tokens durante leituras, logs e chamadas de ferramentas.
+- `llm-cost-optimization`: Boas práticas de redução de custo de chamadas Gemini (modelos econômicos, prompts concisos e cache/deduplicação).
+- `webapp-testing`: Validação local automatizada via Playwright quando necessário.
+- `subagent-orchestrator`: Coordenação paralela de subagentes para tarefas amplas com consciência de cota.
 
 ## 3. Padrões de Engenharia, Segurança e Infraestrutura
 - **Modularidade Estrita para Expansão**: Cada módulo do Controle Interno vive isolado em `src/core/`, `src/services/`, `src/app/api/` e `src/components/modules/`, facilitando a adição de novos módulos em prompts futuros sem acoplamento.

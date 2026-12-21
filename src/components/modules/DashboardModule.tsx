@@ -340,6 +340,46 @@ export default function DashboardModule({
         >
           <button
             type="button"
+            onClick={() => onSelectModule('alertas')}
+            style={{
+              textAlign: 'left',
+              padding: '18px',
+              borderRadius: '14px',
+              border: '1px solid #fecaca',
+              background: '#fef2f2',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ fontWeight: 800, color: '#991b1b', fontSize: '0.98rem' }}>
+              Alertas & Tarefas (E-mails & Diárias) →
+            </div>
+            <p style={{ fontSize: '0.82rem', color: '#b91c1c', marginTop: '4px' }}>
+              Triagem automática com IA de flavio@ e controleinterno@ (somente leitura) + Diárias 2.0 + Push no celular.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectModule('relatorio-diario')}
+            style={{
+              textAlign: 'left',
+              padding: '18px',
+              borderRadius: '14px',
+              border: '1px solid #a7f3d0',
+              background: '#f0fdfa',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ fontWeight: 800, color: '#115e59', fontSize: '0.98rem' }}>
+              Relatório Diário IA (Google Forms) →
+            </div>
+            <p style={{ fontSize: '0.82rem', color: '#0f766e', marginTop: '4px' }}>
+              Gera minuta com base na Resolução nº 7/2014 e Arquivo Geral, com modo recesso e envio após aprovação.
+            </p>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onSelectModule('parecer-rh')}
             style={{
               textAlign: 'left',

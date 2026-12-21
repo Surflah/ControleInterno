@@ -4,14 +4,22 @@ import { DatabaseSync } from 'node:sqlite';
 import { gerarHashSenha, verificarSenha } from '@/lib/password';
 import { normalizarNomeChave } from '@/lib/text-utils';
 import type {
+  AlertaOrigem,
+  AlertaPrioridade,
+  AlertaStatus,
+  AlertaUciRegistro,
   ArquivoGeralItemRegistro,
   ArquivoMemoriaIARegistro,
   ArquivoPastaCriadaRegistro,
   AuditLogEntry,
   LoteDivisaoPDF,
   MetodoClassificacaoArquivo,
+  ModalidadeJornada,
   ParecerRHRegistro,
   PastaAnualParecer,
+  PushSubscriptionRegistro,
+  RelatorioDiarioRegistro,
+  RelatorioDiarioStatus,
   StatusFluxoParecer,
   TipoParecerRH,
   UsuarioSistema,
@@ -194,6 +202,72 @@ export function getDb(): DatabaseSync {
       confianca REAL NOT NULL DEFAULT 0.9,
       vezes_usado INTEGER NOT NULL DEFAULT 1,
       atualizado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS alertas_uci (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chave_dedup TEXT NOT NULL UNIQUE,
+      origem TEXT NOT NULL,
+      prioridade TEXT NOT NULL DEFAULT 'MEDIA',
+      status TEXT NOT NULL DEFAULT 'PENDENTE',
+      titulo TEXT NOT NULL,
+      descricao TEXT NOT NULL DEFAULT '',
+      acao_sugerida TEXT NOT NULL DEFAULT '',
+      prazo TEXT,
+      link_externo TEXT,
+      referencia_externa TEXT,
+      conta_email TEXT,
+      notificado_push INTEGER NOT NULL DEFAULT 0,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+      concluido_em TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_alertas_status ON alertas_uci(status, id DESC);
+
+    CREATE TABLE IF NOT EXISTS emails_triados (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conta_email TEXT NOT NULL,
+      gmail_message_id TEXT NOT NULL,
+      assunto TEXT NOT NULL DEFAULT '',
+      remetente TEXT NOT NULL DEFAULT '',
+      precisa_acao INTEGER NOT NULL DEFAULT 0,
+      resumo_ia TEXT NOT NULL DEFAULT '',
+      analisado_em TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(conta_email, gmail_message_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_emails_triados_conta ON emails_triados(conta_email, analisado_em DESC);
+
+    CREATE TABLE IF NOT EXISTS relatorios_diarios (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      data_iso TEXT NOT NULL UNIQUE,
+      dia_semana INTEGER NOT NULL,
+      modalidade TEXT NOT NULL DEFAULT 'Presencial',
+      chefia_imediata TEXT NOT NULL DEFAULT 'Presidente',
+      incluir_transmissao_sessao INTEGER NOT NULL DEFAULT 0,
+      incluir_comissoes INTEGER NOT NULL DEFAULT 0,
+      atividades_coletadas_json TEXT NOT NULL DEFAULT '[]',
+      notas_manuais TEXT NOT NULL DEFAULT '',
+      texto_relatorio TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'RASCUNHO',
+      horario_agendado_iso TEXT,
+      aprovado_em TEXT,
+      enviado_em TEXT,
+      erro_envio TEXT,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+      atualizado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_relatorios_data ON relatorios_diarios(data_iso DESC);
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      usuario TEXT NOT NULL,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 
@@ -438,7 +512,13 @@ export function obterTodasSettings(): Record<string, string> {
     .all() as Array<{ chave: string; valor: string }>;
   const map: Record<string, string> = { ...DEFAULT_CONFIG };
   for (const r of rows) {
-    if (r.chave === 'SGAD_SAVED_PASSWORD' || r.chave === 'GEMINI_API_KEY_SECRET') continue;
+    if (
+      r.chave === 'SGAD_SAVED_PASSWORD' ||
+      r.chave === 'GEMINI_API_KEY_SECRET' ||
+      r.chave === 'VAPID_PRIVATE_KEY_SECRET' ||
+      r.chave === 'GOOGLE_FORMS_COOKIE_SECRET'
+    )
+      continue;
     map[r.chave] = r.valor;
   }
   return map;
@@ -1436,5 +1516,581 @@ export function listarMemoriaIAArquivoGeral(
     confianca: r.confianca,
     vezesUsado: r.vezes_usado,
     atualizadoEm: r.atualizado_em,
+  }));
+}
+
+// ======================= ALERTAS & TAREFAS UCI =======================
+
+interface AlertaRowDB {
+  id: number;
+  chave_dedup: string;
+  origem: string;
+  prioridade: string;
+  status: string;
+  titulo: string;
+  descricao: string;
+  acao_sugerida: string;
+  prazo: string | null;
+  link_externo: string | null;
+  referencia_externa: string | null;
+  conta_email: string | null;
+  notificado_push: number;
+  criado_em: string;
+  concluido_em: string | null;
+}
+
+function mapAlertaRow(r: AlertaRowDB): AlertaUciRegistro {
+  return {
+    id: r.id,
+    chaveDedup: r.chave_dedup,
+    origem: r.origem as AlertaOrigem,
+    prioridade: r.prioridade as AlertaPrioridade,
+    status: r.status as AlertaStatus,
+    titulo: r.titulo,
+    descricao: r.descricao,
+    acaoSugerida: r.acao_sugerida,
+    prazo: r.prazo ?? null,
+    linkExterno: r.link_externo ?? null,
+    referenciaExterna: r.referencia_externa ?? null,
+    contaEmail: r.conta_email ?? null,
+    notificadoPush: r.notificado_push === 1,
+    criadoEm: r.criado_em,
+    concluidoEm: r.concluido_em ?? null,
+  };
+}
+
+export function criarOuAtualizarAlertaUci(dados: {
+  chaveDedup: string;
+  origem: AlertaOrigem;
+  prioridade: AlertaPrioridade;
+  titulo: string;
+  descricao?: string;
+  acaoSugerida?: string;
+  prazo?: string | null;
+  linkExterno?: string | null;
+  referenciaExterna?: string | null;
+  contaEmail?: string | null;
+}): { alerta: AlertaUciRegistro; ehNovo: boolean } {
+  const db = getDb();
+  const existente = db
+    .prepare(`SELECT id FROM alertas_uci WHERE chave_dedup = ?`)
+    .get(dados.chaveDedup) as { id: number } | undefined;
+
+  if (existente) {
+    db.prepare(
+      `UPDATE alertas_uci
+       SET prioridade = ?, titulo = ?, descricao = ?, acao_sugerida = ?,
+           prazo = ?, link_externo = ?, referencia_externa = ?, conta_email = ?
+       WHERE id = ?`
+    ).run(
+      dados.prioridade,
+      dados.titulo.trim(),
+      (dados.descricao || '').trim(),
+      (dados.acaoSugerida || '').trim(),
+      dados.prazo ?? null,
+      dados.linkExterno ?? null,
+      dados.referenciaExterna ?? null,
+      dados.contaEmail ?? null,
+      existente.id
+    );
+    const updated = db
+      .prepare(`SELECT * FROM alertas_uci WHERE id = ?`)
+      .get(existente.id) as unknown as AlertaRowDB;
+    return { alerta: mapAlertaRow(updated), ehNovo: false };
+  }
+
+  const res = db
+    .prepare(
+      `INSERT INTO alertas_uci
+        (chave_dedup, origem, prioridade, status, titulo, descricao, acao_sugerida,
+         prazo, link_externo, referencia_externa, conta_email)
+       VALUES (?, ?, ?, 'PENDENTE', ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      dados.chaveDedup,
+      dados.origem,
+      dados.prioridade,
+      dados.titulo.trim(),
+      (dados.descricao || '').trim(),
+      (dados.acaoSugerida || '').trim(),
+      dados.prazo ?? null,
+      dados.linkExterno ?? null,
+      dados.referenciaExterna ?? null,
+      dados.contaEmail ?? null
+    );
+
+  const inserted = db
+    .prepare(`SELECT * FROM alertas_uci WHERE id = ?`)
+    .get(Number(res.lastInsertRowid)) as unknown as AlertaRowDB;
+  return { alerta: mapAlertaRow(inserted), ehNovo: true };
+}
+
+export function marcarAlertaNotificadoPush(id: number): void {
+  const db = getDb();
+  db.prepare(`UPDATE alertas_uci SET notificado_push = 1 WHERE id = ?`).run(id);
+}
+
+export function atualizarStatusAlertaUci(
+  id: number,
+  status: AlertaStatus
+): AlertaUciRegistro | null {
+  const db = getDb();
+  if (status === 'CONCLUIDO') {
+    db.prepare(
+      `UPDATE alertas_uci SET status = 'CONCLUIDO', concluido_em = datetime('now') WHERE id = ?`
+    ).run(id);
+  } else if (status === 'PENDENTE') {
+    db.prepare(
+      `UPDATE alertas_uci SET status = 'PENDENTE', concluido_em = NULL WHERE id = ?`
+    ).run(id);
+  } else {
+    db.prepare(`UPDATE alertas_uci SET status = ? WHERE id = ?`).run(status, id);
+  }
+  const row = db
+    .prepare(`SELECT * FROM alertas_uci WHERE id = ?`)
+    .get(id) as unknown as AlertaRowDB | undefined;
+  return row ? mapAlertaRow(row) : null;
+}
+
+export function concluirAlertasDiariaAusentes(chavesAtivas: string[]): number {
+  const db = getDb();
+  const pendentes = db
+    .prepare(
+      `SELECT id, chave_dedup FROM alertas_uci WHERE origem = 'DIARIA' AND status = 'PENDENTE'`
+    )
+    .all() as Array<{ id: number; chave_dedup: string }>;
+  const setAtivas = new Set(chavesAtivas);
+  let concluidos = 0;
+  for (const p of pendentes) {
+    if (!setAtivas.has(p.chave_dedup)) {
+      db.prepare(
+        `UPDATE alertas_uci SET status = 'CONCLUIDO', concluido_em = datetime('now') WHERE id = ?`
+      ).run(p.id);
+      concluidos++;
+    }
+  }
+  return concluidos;
+}
+
+export function listarAlertasUci(params?: {
+  status?: AlertaStatus | 'TODOS';
+  origem?: AlertaOrigem | 'TODAS';
+  limite?: number;
+}): AlertaUciRegistro[] {
+  const db = getDb();
+  const where: string[] = [];
+  const args: Array<string | number> = [];
+
+  if (params?.status && params.status !== 'TODOS') {
+    where.push('status = ?');
+    args.push(params.status);
+  }
+  if (params?.origem && params.origem !== 'TODAS') {
+    where.push('origem = ?');
+    args.push(params.origem);
+  }
+
+  const sql = `
+    SELECT * FROM alertas_uci
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY
+      CASE status WHEN 'PENDENTE' THEN 0 WHEN 'CONCLUIDO' THEN 1 ELSE 2 END,
+      CASE prioridade WHEN 'ALTA' THEN 0 WHEN 'MEDIA' THEN 1 ELSE 2 END,
+      id DESC
+    LIMIT ?
+  `;
+  args.push(params?.limite ?? 150);
+  const rows = db.prepare(sql).all(...args) as unknown as AlertaRowDB[];
+  return rows.map(mapAlertaRow);
+}
+
+export function contarAlertasPendentesUci(): number {
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT COUNT(*) AS total FROM alertas_uci WHERE status = 'PENDENTE'`)
+    .get() as { total: number };
+  return Number(row?.total || 0);
+}
+
+// ======================= E-MAILS TRIADOS (DEDUP) =======================
+
+export function emailJaTriado(contaEmail: string, gmailMessageId: string): boolean {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT 1 FROM emails_triados WHERE conta_email = ? AND gmail_message_id = ?`
+    )
+    .get(contaEmail, gmailMessageId);
+  return Boolean(row);
+}
+
+export function registrarEmailTriado(dados: {
+  contaEmail: string;
+  gmailMessageId: string;
+  assunto: string;
+  remetente: string;
+  precisaAcao: boolean;
+  resumoIa: string;
+}): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT OR IGNORE INTO emails_triados
+      (conta_email, gmail_message_id, assunto, remetente, precisa_acao, resumo_ia)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    dados.contaEmail,
+    dados.gmailMessageId,
+    dados.assunto.slice(0, 300),
+    dados.remetente.slice(0, 200),
+    dados.precisaAcao ? 1 : 0,
+    dados.resumoIa.slice(0, 500)
+  );
+}
+
+export function contarEmailsTriadosRecentes(): { total: number; comAcao: number } {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(precisa_acao), 0) AS com_acao FROM emails_triados`
+    )
+    .get() as { total: number; com_acao: number };
+  return {
+    total: Number(row?.total || 0),
+    comAcao: Number(row?.com_acao || 0),
+  };
+}
+
+// ======================= RELATÓRIOS DIÁRIOS =======================
+
+interface RelatorioDiarioRowDB {
+  id: number;
+  data_iso: string;
+  dia_semana: number;
+  modalidade: string;
+  chefia_imediata: string;
+  incluir_transmissao_sessao: number;
+  incluir_comissoes: number;
+  atividades_coletadas_json: string;
+  notas_manuais: string;
+  texto_relatorio: string;
+  status: string;
+  horario_agendado_iso: string | null;
+  aprovado_em: string | null;
+  enviado_em: string | null;
+  erro_envio: string | null;
+  criado_em: string;
+  atualizado_em: string;
+}
+
+function mapRelatorioRow(r: RelatorioDiarioRowDB): RelatorioDiarioRegistro {
+  return {
+    id: r.id,
+    dataIso: r.data_iso,
+    diaSemana: r.dia_semana,
+    modalidade: (r.modalidade === 'Remota' ? 'Remota' : 'Presencial') as ModalidadeJornada,
+    chefiaImediata: r.chefia_imediata || 'Presidente',
+    incluirTransmissaoSessao: r.incluir_transmissao_sessao === 1,
+    incluirComissoes: r.incluir_comissoes === 1,
+    atividadesColetadasJson: r.atividades_coletadas_json || '[]',
+    notasManuais: r.notas_manuais || '',
+    textoRelatorio: r.texto_relatorio || '',
+    status: r.status as RelatorioDiarioStatus,
+    horarioAgendadoIso: r.horario_agendado_iso ?? null,
+    aprovadoEm: r.aprovado_em ?? null,
+    enviadoEm: r.enviado_em ?? null,
+    erroEnvio: r.erro_envio ?? null,
+    criadoEm: r.criado_em,
+    atualizadoEm: r.atualizado_em,
+  };
+}
+
+export function obterRelatorioDiarioPorData(
+  dataIso: string
+): RelatorioDiarioRegistro | null {
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT * FROM relatorios_diarios WHERE data_iso = ?`)
+    .get(dataIso) as unknown as RelatorioDiarioRowDB | undefined;
+  return row ? mapRelatorioRow(row) : null;
+}
+
+export function obterRelatorioDiarioPorId(
+  id: number
+): RelatorioDiarioRegistro | null {
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT * FROM relatorios_diarios WHERE id = ?`)
+    .get(id) as unknown as RelatorioDiarioRowDB | undefined;
+  return row ? mapRelatorioRow(row) : null;
+}
+
+export function upsertRelatorioDiario(dados: {
+  dataIso: string;
+  diaSemana: number;
+  modalidade: ModalidadeJornada;
+  chefiaImediata: string;
+  incluirTransmissaoSessao: boolean;
+  incluirComissoes: boolean;
+  atividadesColetadasJson: string;
+  notasManuais: string;
+  textoRelatorio: string;
+  status: RelatorioDiarioStatus;
+  horarioAgendadoIso: string | null;
+  aprovadoEm?: string | null;
+  enviadoEm?: string | null;
+  erroEnvio?: string | null;
+}): RelatorioDiarioRegistro {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO relatorios_diarios
+      (data_iso, dia_semana, modalidade, chefia_imediata, incluir_transmissao_sessao,
+       incluir_comissoes, atividades_coletadas_json, notas_manuais, texto_relatorio,
+       status, horario_agendado_iso, aprovado_em, enviado_em, erro_envio, atualizado_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(data_iso) DO UPDATE SET
+       dia_semana = excluded.dia_semana,
+       modalidade = excluded.modalidade,
+       chefia_imediata = excluded.chefia_imediata,
+       incluir_transmissao_sessao = excluded.incluir_transmissao_sessao,
+       incluir_comissoes = excluded.incluir_comissoes,
+       atividades_coletadas_json = excluded.atividades_coletadas_json,
+       notas_manuais = excluded.notas_manuais,
+       texto_relatorio = excluded.texto_relatorio,
+       status = excluded.status,
+       horario_agendado_iso = excluded.horario_agendado_iso,
+       aprovado_em = excluded.aprovado_em,
+       enviado_em = excluded.enviado_em,
+       erro_envio = excluded.erro_envio,
+       atualizado_em = datetime('now')`
+  ).run(
+    dados.dataIso,
+    dados.diaSemana,
+    dados.modalidade,
+    dados.chefiaImediata.trim() || 'Presidente',
+    dados.incluirTransmissaoSessao ? 1 : 0,
+    dados.incluirComissoes ? 1 : 0,
+    dados.atividadesColetadasJson,
+    dados.notasManuais,
+    dados.textoRelatorio,
+    dados.status,
+    dados.horarioAgendadoIso,
+    dados.aprovadoEm ?? null,
+    dados.enviadoEm ?? null,
+    dados.erroEnvio ?? null
+  );
+  return obterRelatorioDiarioPorData(dados.dataIso)!;
+}
+
+export function listarRelatoriosDiariosRecentes(
+  limite = 30
+): RelatorioDiarioRegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`SELECT * FROM relatorios_diarios ORDER BY data_iso DESC LIMIT ?`)
+    .all(limite) as unknown as RelatorioDiarioRowDB[];
+  return rows.map(mapRelatorioRow);
+}
+
+export function listarRelatoriosAprovadosAgendados(): RelatorioDiarioRegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT * FROM relatorios_diarios WHERE status = 'APROVADO_AGENDADO' ORDER BY horario_agendado_iso ASC`
+    )
+    .all() as unknown as RelatorioDiarioRowDB[];
+  return rows.map(mapRelatorioRow);
+}
+
+export function atualizarStatusRelatorioDiario(params: {
+  id: number;
+  status: RelatorioDiarioStatus;
+  enviadoEm?: string | null;
+  erroEnvio?: string | null;
+  horarioAgendadoIso?: string | null;
+}): RelatorioDiarioRegistro | null {
+  const db = getDb();
+  db.prepare(
+    `UPDATE relatorios_diarios
+     SET status = ?,
+         enviado_em = COALESCE(?, enviado_em),
+         erro_envio = ?,
+         horario_agendado_iso = COALESCE(?, horario_agendado_iso),
+         atualizado_em = datetime('now')
+     WHERE id = ?`
+  ).run(
+    params.status,
+    params.enviadoEm ?? null,
+    params.erroEnvio ?? null,
+    params.horarioAgendadoIso ?? null,
+    params.id
+  );
+  return obterRelatorioDiarioPorId(params.id);
+}
+
+export interface AtividadeColetadaDia {
+  fonte: string;
+  descricao: string;
+}
+
+/**
+ * Consolida atividades reais executadas pelo Controle Interno na data (YYYY-MM-DD, fuso Brasília UTC-3).
+ */
+export function coletarAtividadesReaisDoDia(dataIso: string): AtividadeColetadaDia[] {
+  const db = getDb();
+  const itens: AtividadeColetadaDia[] = [];
+
+  // 1) Pareceres RH emitidos / aprovados / assinados no dia
+  const pareceres = db
+    .prepare(
+      `SELECT numero, tipo, nome_servidor, cargo, status_fluxo
+       FROM pareceres_rh
+       WHERE date(criado_em, '-3 hours') = ?
+          OR date(aprovado_em, '-3 hours') = ?
+          OR date(assinado_em, '-3 hours') = ?
+       ORDER BY id ASC`
+    )
+    .all(dataIso, dataIso, dataIso) as Array<{
+    numero: string;
+    tipo: string;
+    nome_servidor: string;
+    cargo: string;
+    status_fluxo: string;
+  }>;
+
+  for (const p of pareceres) {
+    const tipoRot = p.tipo === 'NOMEACAO' ? 'nomeação' : 'exoneração';
+    const stRot =
+      p.status_fluxo === 'ASSINADO'
+        ? 'assinado e arquivado no Drive'
+        : p.status_fluxo === 'AGUARDANDO_ASSINATURA'
+          ? 'aprovado e enviado para assinatura digital'
+          : 'emitido para conferência';
+    itens.push({
+      fonte: 'Parecer RH',
+      descricao: `Emissão/tramitação do Parecer de Controle Interno nº ${p.numero} (${tipoRot} — ${p.nome_servidor}${p.cargo ? `, ${p.cargo}` : ''}), ${stRot}.`,
+    });
+  }
+
+  // 2) Alertas e tarefas concluídas no dia (Diárias, E-mails, Tarefas manuais)
+  const alertasConcluidos = db
+    .prepare(
+      `SELECT origem, titulo, acao_sugerida
+       FROM alertas_uci
+       WHERE status = 'CONCLUIDO' AND date(concluido_em, '-3 hours') = ?
+       ORDER BY id ASC`
+    )
+    .all(dataIso) as Array<{ origem: string; titulo: string; acao_sugerida: string }>;
+
+  for (const a of alertasConcluidos) {
+    const rot =
+      a.origem === 'DIARIA'
+        ? 'Diárias 2.0'
+        : a.origem === 'EMAIL_CONTROLE' || a.origem === 'EMAIL_FLAVIO'
+          ? 'Demanda de e-mail'
+          : 'Tarefa interna';
+    itens.push({
+      fonte: rot,
+      descricao: `${a.titulo}${a.acao_sugerida ? ` (${a.acao_sugerida})` : ''}.`,
+    });
+  }
+
+  // 3) Lotes de Holerites / Espelhos Ponto arquivados no dia
+  const lotes = db
+    .prepare(
+      `SELECT tipo, competencia, nome_arquivo_original, arquivado_em
+       FROM archive_batches
+       WHERE date(criado_em, '-3 hours') = ? OR date(arquivado_em, '-3 hours') = ?`
+    )
+    .all(dataIso, dataIso) as Array<{
+    tipo: string;
+    competencia: string;
+    nome_arquivo_original: string;
+    arquivado_em: string | null;
+  }>;
+
+  for (const l of lotes) {
+    const nome = l.tipo === 'HOLERITE' ? 'holerites' : 'espelhos de ponto';
+    itens.push({
+      fonte: 'Arquivo RH',
+      descricao: `Conferência, divisão individual e arquivamento digital de ${nome} (competência ${l.competencia}) no Google Drive.`,
+    });
+  }
+
+  // 4) Volume de documentos classificados/arquivados no Arquivo Geral
+  const arqGeral = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN pasta_nova_criada = 1 THEN 1 ELSE 0 END) AS pastas
+       FROM arquivo_geral_itens
+       WHERE date(criado_em, '-3 hours') = ?`
+    )
+    .get(dataIso) as { total: number; pastas: number | null };
+
+  if (arqGeral && Number(arqGeral.total) > 0) {
+    itens.push({
+      fonte: 'Arquivo Geral',
+      descricao: `Triagem, classificação e arquivamento digital de ${arqGeral.total} documento(s) oficiais recebidos em arquivo@camaraitapoa.sc.gov.br${Number(arqGeral.pastas || 0) > 0 ? `, com criação de ${arqGeral.pastas} nova(s) subpasta(s)` : ''}.`,
+    });
+  }
+
+  return itens;
+}
+
+// ======================= PUSH SUBSCRIPTIONS (PWA) =======================
+
+export function salvarPushSubscription(dados: {
+  usuario: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent?: string | null;
+}): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO push_subscriptions (usuario, endpoint, p256dh, auth, user_agent)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(endpoint) DO UPDATE SET
+       usuario = excluded.usuario,
+       p256dh = excluded.p256dh,
+       auth = excluded.auth,
+       user_agent = excluded.user_agent`
+  ).run(
+    dados.usuario,
+    dados.endpoint,
+    dados.p256dh,
+    dados.auth,
+    dados.userAgent ?? null
+  );
+}
+
+export function removerPushSubscriptionPorEndpoint(endpoint: string): void {
+  const db = getDb();
+  db.prepare(`DELETE FROM push_subscriptions WHERE endpoint = ?`).run(endpoint);
+}
+
+export function listarPushSubscriptions(): PushSubscriptionRegistro[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, usuario, endpoint, p256dh, auth, user_agent, criado_em FROM push_subscriptions ORDER BY id DESC`
+    )
+    .all() as Array<{
+    id: number;
+    usuario: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    user_agent: string | null;
+    criado_em: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    usuario: r.usuario,
+    endpoint: r.endpoint,
+    p256dh: r.p256dh,
+    auth: r.auth,
+    userAgent: r.user_agent ?? null,
+    criadoEm: r.criado_em,
   }));
 }

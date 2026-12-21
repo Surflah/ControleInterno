@@ -5,10 +5,13 @@ import { useRouter } from 'next/navigation';
 import { MODULOS_CONTROLE_INTERNO } from '@/core/modules-registry';
 import type { SessaoUsuario } from '@/core/types';
 import DashboardModule from '@/components/modules/DashboardModule';
+import AlertasModule from '@/components/modules/AlertasModule';
+import RelatorioDiarioModule from '@/components/modules/RelatorioDiarioModule';
 import ParecerRhModule from '@/components/modules/ParecerRhModule';
 import DivisorPdfModule from '@/components/modules/DivisorPdfModule';
 import GmailModule from '@/components/modules/GmailModule';
 import AdminModule from '@/components/modules/AdminModule';
+import { registrarServiceWorkerPWA } from '@/lib/push-client';
 
 interface Props {
   sessaoInicial: SessaoUsuario;
@@ -21,14 +24,31 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
   const [sidebarAberta, setSidebarAberta] = useState(false);
   const [googleEmail, setGoogleEmail] = useState<string | null>(null);
   const [googleConectado, setGoogleConectado] = useState<boolean | null>(null);
+  const [alertasPendentes, setAlertasPendentes] = useState<number>(0);
 
   useEffect(() => {
+    void registrarServiceWorkerPWA();
+    const params = new URLSearchParams(window.location.search);
+    const modParam = params.get('modulo');
+    if (modParam && MODULOS_CONTROLE_INTERNO.some((m) => m.id === modParam)) {
+      setModuloAtivo(modParam);
+    }
+
     fetch('/api/dashboard')
       .then((r) => r.json())
       .then((d) => {
         if (d.ok && d.googleStatus) {
           setGoogleConectado(Boolean(d.googleStatus.conectado));
           setGoogleEmail(d.googleStatus.email || null);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/alertas?resumo=1')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.ok && typeof d.pendentesTotal === 'number') {
+          setAlertasPendentes(d.pendentesTotal);
         }
       })
       .catch(() => {});
@@ -125,7 +145,16 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
                       onClick={() => navegarPara(item.id)}
                     >
                       <span>{item.titulo}</span>
-                      {item.badge && <span className="nav-pill">{item.badge}</span>}
+                      {item.id === 'alertas' && alertasPendentes > 0 ? (
+                        <span
+                          className="nav-pill"
+                          style={{ background: '#ef4444', color: '#ffffff' }}
+                        >
+                          {alertasPendentes}
+                        </span>
+                      ) : (
+                        item.badge && <span className="nav-pill">{item.badge}</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -260,6 +289,10 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
           {moduloAtivo === 'dashboard' && (
             <DashboardModule onSelectModule={navegarPara} />
           )}
+          {moduloAtivo === 'alertas' && (
+            <AlertasModule onPendentesChange={setAlertasPendentes} />
+          )}
+          {moduloAtivo === 'relatorio-diario' && <RelatorioDiarioModule />}
           {moduloAtivo === 'parecer-rh' && <ParecerRhModule />}
           {moduloAtivo === 'holerites' && (
             <DivisorPdfModule
@@ -279,6 +312,41 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
           {moduloAtivo === 'configuracoes' && <AdminModule />}
         </main>
       </div>
+
+      {/* Barra Inferior Mobile PWA (estilo app de celular) */}
+      <nav className="mobile-bottom-nav" aria-label="Navegação rápida mobile">
+        <button
+          type="button"
+          className={`mobile-bottom-btn ${moduloAtivo === 'dashboard' ? 'active' : ''}`}
+          onClick={() => navegarPara('dashboard')}
+        >
+          <span>Início</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-bottom-btn ${moduloAtivo === 'alertas' ? 'active' : ''}`}
+          onClick={() => navegarPara('alertas')}
+        >
+          <span>Alertas</span>
+          {alertasPendentes > 0 && (
+            <span className="mobile-bottom-badge">{alertasPendentes}</span>
+          )}
+        </button>
+        <button
+          type="button"
+          className={`mobile-bottom-btn ${moduloAtivo === 'relatorio-diario' ? 'active' : ''}`}
+          onClick={() => navegarPara('relatorio-diario')}
+        >
+          <span>Relatório</span>
+        </button>
+        <button
+          type="button"
+          className="mobile-bottom-btn"
+          onClick={() => setSidebarAberta(true)}
+        >
+          <span>Menu</span>
+        </button>
+      </nav>
     </div>
   );
 }

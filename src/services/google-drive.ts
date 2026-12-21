@@ -261,6 +261,203 @@ export async function verificarConexaoGmail(): Promise<{
   }
 }
 
+// ======================= GMAIL SOMENTE LEITURA MULTI-CONTA (FLAVIO / CONTROLE INTERNO) =======================
+
+export type ContaGmailLeitura = 'flavio' | 'controleinterno';
+
+const GMAIL_READONLY_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly'];
+
+const CONTAS_GMAIL_EMAIL: Record<ContaGmailLeitura, string> = {
+  flavio: 'flavio@camaraitapoa.sc.gov.br',
+  controleinterno: 'controleinterno@camaraitapoa.sc.gov.br',
+};
+
+const cachedReadOnlyClients = new Map<ContaGmailLeitura, OAuth2Client>();
+
+function getReadOnlyTokenPath(conta: ContaGmailLeitura): string {
+  const baseDir = path.dirname(getTokenPath());
+  return path.join(baseDir, `token-${conta}.json`);
+}
+
+export function obterEmailContaLeitura(conta: ContaGmailLeitura): string {
+  return CONTAS_GMAIL_EMAIL[conta];
+}
+
+export function gerarUrlAutorizacaoGmailLeitura(conta: ContaGmailLeitura): string {
+  const credsPath = getCredentialsPath();
+  if (!fs.existsSync(credsPath)) {
+    throw new Error('Arquivo credentials.json não encontrado no servidor.');
+  }
+  const rawCreds = JSON.parse(fs.readFileSync(credsPath, 'utf-8'));
+  const cfg = rawCreds.installed || rawCreds.web || rawCreds;
+  const redirectUri =
+    (Array.isArray(cfg.redirect_uris) ? cfg.redirect_uris[0] : undefined) ||
+    'http://localhost';
+
+  const client = new google.auth.OAuth2(cfg.client_id, cfg.client_secret, redirectUri);
+  return client.generateAuthUrl({
+    access_type: 'offline',
+    prompt: 'consent',
+    scope: GMAIL_READONLY_SCOPES,
+    login_hint: CONTAS_GMAIL_EMAIL[conta],
+  });
+}
+
+export async function concluirAutorizacaoGmailLeitura(
+  conta: ContaGmailLeitura,
+  urlOuCodigo: string
+): Promise<{ email?: string; scopes: string[] }> {
+  const limpo = (urlOuCodigo || '').trim();
+  if (!limpo) {
+    throw new Error('Cole a URL http://localhost/?code=... ou o código gerado pelo Google.');
+  }
+
+  let code = limpo;
+  if (limpo.includes('code=')) {
+    try {
+      const parsed = new URL(
+        limpo.startsWith('http') ? limpo : `http://localhost/${limpo}`
+      );
+      const paramCode = parsed.searchParams.get('code');
+      if (paramCode) code = paramCode;
+    } catch {
+      const m = limpo.match(/[?&]code=([^&#]+)/);
+      if (m) code = decodeURIComponent(m[1]);
+    }
+  }
+
+  const credsPath = getCredentialsPath();
+  const tokenPath = getReadOnlyTokenPath(conta);
+  const rawCreds = JSON.parse(fs.readFileSync(credsPath, 'utf-8'));
+  const existingToken = fs.existsSync(tokenPath)
+    ? JSON.parse(fs.readFileSync(tokenPath, 'utf-8'))
+    : {};
+
+  const cfg = rawCreds.installed || rawCreds.web || rawCreds;
+  const redirectUri =
+    (Array.isArray(cfg.redirect_uris) ? cfg.redirect_uris[0] : undefined) ||
+    'http://localhost';
+
+  const client = new google.auth.OAuth2(cfg.client_id, cfg.client_secret, redirectUri);
+  const { tokens } = await client.getToken(code);
+  const scopesList = tokens.scope
+    ? tokens.scope.split(/\s+/).filter(Boolean)
+    : GMAIL_READONLY_SCOPES;
+
+  const merged = {
+    ...existingToken,
+    access_token: tokens.access_token,
+    refresh_token: tokens.refresh_token || existingToken.refresh_token,
+    token_type: tokens.token_type || 'Bearer',
+    expiry_date: tokens.expiry_date,
+    expiry: tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : existingToken.expiry,
+    scopes: scopesList,
+  };
+
+  fs.mkdirSync(path.dirname(tokenPath), { recursive: true });
+  fs.writeFileSync(tokenPath, JSON.stringify(merged, null, 2), { mode: 0o600 });
+  cachedReadOnlyClients.delete(conta);
+
+  const status = await verificarConexaoGmailLeitura(conta);
+  return { email: status.email, scopes: scopesList };
+}
+
+export async function getGmailReadOnlyClient(
+  conta: ContaGmailLeitura
+): Promise<gmail_v1.Gmail> {
+  const existing = cachedReadOnlyClients.get(conta);
+  if (existing) {
+    return google.gmail({ version: 'v1', auth: existing });
+  }
+
+  const credsPath = getCredentialsPath();
+  const tokenPath = getReadOnlyTokenPath(conta);
+  if (!fs.existsSync(credsPath)) {
+    throw new Error('Arquivo credentials.json não encontrado no servidor.');
+  }
+  if (!fs.existsSync(tokenPath)) {
+    throw new Error(`Conta ${CONTAS_GMAIL_EMAIL[conta]} ainda não autorizada para leitura.`);
+  }
+
+  const rawCreds = JSON.parse(fs.readFileSync(credsPath, 'utf-8'));
+  const rawToken = JSON.parse(fs.readFileSync(tokenPath, 'utf-8'));
+  const cfg = rawCreds.installed || rawCreds.web || rawCreds;
+  const redirectUri =
+    (Array.isArray(cfg.redirect_uris) ? cfg.redirect_uris[0] : undefined) ||
+    'http://localhost';
+
+  const oauth2Client = new google.auth.OAuth2(cfg.client_id, cfg.client_secret, redirectUri);
+  oauth2Client.setCredentials({
+    access_token: rawToken.access_token,
+    refresh_token: rawToken.refresh_token,
+    token_type: rawToken.token_type || 'Bearer',
+    expiry_date: rawToken.expiry_date,
+  });
+
+  oauth2Client.on('tokens', (newTokens) => {
+    try {
+      const current = fs.existsSync(tokenPath)
+        ? JSON.parse(fs.readFileSync(tokenPath, 'utf-8'))
+        : {};
+      const merged = {
+        ...current,
+        access_token: newTokens.access_token || current.access_token,
+        refresh_token: newTokens.refresh_token || current.refresh_token,
+        expiry_date: newTokens.expiry_date || current.expiry_date,
+        expiry: newTokens.expiry_date
+          ? new Date(newTokens.expiry_date).toISOString()
+          : current.expiry,
+      };
+      fs.writeFileSync(tokenPath, JSON.stringify(merged, null, 2), { mode: 0o600 });
+    } catch (err) {
+      console.error(`Aviso: falha ao renovar token readonly (${conta}):`, err);
+    }
+  });
+
+  cachedReadOnlyClients.set(conta, oauth2Client);
+  return google.gmail({ version: 'v1', auth: oauth2Client });
+}
+
+export async function verificarConexaoGmailLeitura(
+  conta: ContaGmailLeitura
+): Promise<{
+  conta: ContaGmailLeitura;
+  emailEsperado: string;
+  autorizado: boolean;
+  email?: string;
+  mensagensTotal?: number;
+  erro?: string;
+}> {
+  const emailEsperado = CONTAS_GMAIL_EMAIL[conta];
+  try {
+    const tokenPath = getReadOnlyTokenPath(conta);
+    if (!fs.existsSync(tokenPath)) {
+      return {
+        conta,
+        emailEsperado,
+        autorizado: false,
+        erro: 'Aguardando autorização somente leitura.',
+      };
+    }
+    const gmail = await getGmailReadOnlyClient(conta);
+    const profile = await gmail.users.getProfile({ userId: 'me' });
+    return {
+      conta,
+      emailEsperado,
+      autorizado: true,
+      email: profile.data.emailAddress || emailEsperado,
+      mensagensTotal: profile.data.messagesTotal || 0,
+    };
+  } catch (err) {
+    return {
+      conta,
+      emailEsperado,
+      autorizado: false,
+      erro: err instanceof Error ? err.message : 'Falha ao consultar Gmail.',
+    };
+  }
+}
+
 export async function salvarArquivoGenericoNaPastaDoDrive(params: {
   folderId: string;
   nomeArquivo: string;

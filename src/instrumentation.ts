@@ -3,6 +3,10 @@ export async function register() {
     const { iniciarDaemonArquivoGeral } = await import(
       './services/arquivo-geral-daemon'
     );
+    const { iniciarDaemonRotinaDiaria } = await import(
+      './services/rotina-diaria-daemon'
+    );
     iniciarDaemonArquivoGeral();
+    iniciarDaemonRotinaDiaria();
   }
 }

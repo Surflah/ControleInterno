@@ -1,0 +1,26 @@
+{
+  "name": "Controle Interno — Câmara de Itapoá",
+  "short_name": "UCI Itapoá",
+  "description": "Alertas de E-mail & Diárias 2.0, Relatório Diário IA e Gestão do Controle Interno da Câmara Municipal de Itapoá-SC.",
+  "start_url": "/?modulo=alertas",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#061224",
+  "theme_color": "#059669",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

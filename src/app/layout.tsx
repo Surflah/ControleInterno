@@ -4,7 +4,13 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'Controle Interno (UCI) • Câmara Municipal de Itapoá - SC',
   description:
-    'Sistema Integrado da Unidade de Controle Interno da Câmara Municipal de Itapoá - SC: Pareceres de RH, Divisão e Arquivamento Inteligente de Holerites e Espelhos Ponto.',
+    'Sistema Integrado da Unidade de Controle Interno da Câmara Municipal de Itapoá - SC: Alertas & Tarefas, Relatório Diário IA, Pareceres de RH e Arquivo Geral.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'UCI Itapoá',
+  },
 };
 
 export default function RootLayout({
@@ -15,6 +21,9 @@ export default function RootLayout({
   return (
     <html lang="pt-BR">
       <head>
+        <meta name="theme-color" content="#059669" />
+        <link rel="apple-touch-icon" href="/icon-192.png" />
+        <link rel="manifest" href="/manifest.webmanifest" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

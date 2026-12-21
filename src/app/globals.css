@@ -591,11 +591,15 @@ dialog::backdrop {
   }
 
   .content-wrap {
-    padding: 18px 16px 36px;
+    padding: 18px 16px 88px;
   }
 
   .choice-grid {
     grid-template-columns: 1fr;
+  }
+
+  .mobile-bottom-nav {
+    display: grid;
   }
 }
 
@@ -643,4 +647,104 @@ dialog::backdrop {
   inset: auto 0 0;
   border-block-end: 3px solid var(--emerald-600);
 }
+
+/* Recesso & Switches (Modern Web Guidance: native checkbox[switch] + accent-color + focus-visible) */
+.recess-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+
+.uci-switch {
+  accent-color: var(--emerald-600);
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.uci-switch:focus-visible {
+  outline: 3px solid var(--cyan-600);
+  outline-offset: 3px;
+}
+
+.alerta-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+/* Mobile Bottom App Bar (PWA) */
+.mobile-bottom-nav {
+  display: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: rgba(6, 18, 36, 0.96);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid rgba(56, 189, 248, 0.22);
+  padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-bottom-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mobile-bottom-btn.active {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.mobile-bottom-badge {
+  position: absolute;
+  top: 2px;
+  right: 16%;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 0.65rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 
