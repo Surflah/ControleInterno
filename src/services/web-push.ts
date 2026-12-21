@@ -1,10 +1,13 @@
-import webpush from 'web-push';
+import * as webpushNs from 'web-push';
 import {
   listarPushSubscriptions,
   obterSegredoInterno,
   removerPushSubscriptionPorEndpoint,
   salvarSegredoInterno,
 } from '@/services/db';
+
+const webpush =
+  (webpushNs as unknown as { default?: typeof webpushNs }).default || webpushNs;
 
 const VAPID_PUBLIC_KEY_SETTING = 'VAPID_PUBLIC_KEY';
 const VAPID_PRIVATE_KEY_SETTING = 'VAPID_PRIVATE_KEY_SECRET';

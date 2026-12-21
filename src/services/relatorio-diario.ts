@@ -119,10 +119,42 @@ export function isSessaoFormsConfigurada(): boolean {
   return Boolean((obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim());
 }
 
+export function extrairCookieDeEntradaUsuario(raw: string): string {
+  const texto = (raw || '').trim();
+  if (!texto) return '';
+
+  // 1) Formato "Copiar como cURL": -b '...' / -b "..." / --cookie '...'
+  const mFlagB =
+    texto.match(/(?:^|\s)(?:-b|--cookie)\s+'([^']+)'/s) ||
+    texto.match(/(?:^|\s)(?:-b|--cookie)\s+"([^"]+)"/s);
+  if (mFlagB?.[1]) {
+    return mFlagB[1].trim();
+  }
+
+  // 2) Formato "Copiar como cURL": -H 'cookie: ...' / -H "Cookie: ..." (POSIX ou CMD ^)
+  const mHeaderCurl =
+    texto.match(/(?:^|\s)-H\s+'[cC]ookie:\s*([^']+)'/s) ||
+    texto.match(/(?:^|\s)-H\s+"[cC]ookie:\s*([^"]+)"/s);
+  if (mHeaderCurl?.[1]) {
+    return mHeaderCurl[1].trim();
+  }
+
+  // 3) Formato cURL PowerShell / Windows: -b "..." ou bloco Request Headers com linha Cookie:
+  const mLinhaHeader = texto.match(/^[cC]ookie:\s*(.+)$/m);
+  if (mLinhaHeader?.[1]) {
+    return mLinhaHeader[1].trim();
+  }
+
+  // 4) Valor bruto colado diretamente (ex.: SID=...; __Secure-1PSID=...)
+  return texto.replace(/^Cookie:\s*/i, '').replace(/[\r\n]+/g, ' ').trim();
+}
+
 export function salvarCookieSessaoForms(cookieRaw: string): void {
-  const limpo = cookieRaw.trim().replace(/^Cookie:\s*/i, '');
+  const limpo = extrairCookieDeEntradaUsuario(cookieRaw);
   if (limpo.length < 20) {
-    throw new Error('Cole o valor completo do cabeçalho Cookie da sessão Google.');
+    throw new Error(
+      'Cole o comando "Copiar como cURL" do viewform ou o valor completo do cabeçalho Cookie da sessão Google.'
+    );
   }
   salvarSegredoInterno(SETTING_FORMS_COOKIE, limpo);
 }
@@ -440,7 +472,10 @@ export async function testarSessaoGoogleForms(cookieOpcional?: string): Promise<
   camposEncontrados?: CampoFormParseado[];
   erro?: string;
 }> {
-  const cookie = (cookieOpcional ?? obterSegredoInterno(SETTING_FORMS_COOKIE) ?? '').trim();
+  const cookie =
+    cookieOpcional !== undefined
+      ? extrairCookieDeEntradaUsuario(cookieOpcional)
+      : (obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim();
   if (!cookie) {
     return {
       ok: false,

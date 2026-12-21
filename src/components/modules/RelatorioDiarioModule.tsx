@@ -673,9 +673,8 @@ export default function RelatorioDiarioModule() {
               Sessão Autenticada do Google Forms (flavio@camaraitapoa.sc.gov.br)
             </h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--ink-500)' }}>
-              Como o formulário é restrito à Câmara e você preenche como servidor, a VPS usa seu
-              Cookie de sessão autenticado para enviar automaticamente após sua aprovação (sem
-              marcar cópia por e-mail).
+              Como o formulário é restrito à Câmara e você preenche como servidor, conecte sua
+              sessão do Chrome uma vez para envio automático após aprovação (sem cópia por e-mail).
             </p>
           </div>
           <span className={`badge ${estado?.sessaoFormsConfigurada ? 'badge-ok' : 'badge-warn'}`}>
@@ -683,41 +682,79 @@ export default function RelatorioDiarioModule() {
           </span>
         </div>
 
+        <ol
+          style={{
+            margin: 0,
+            paddingLeft: '20px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            fontSize: '0.83rem',
+            color: 'var(--ink-700)',
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border)',
+            borderRadius: '12px',
+            paddingTop: '12px',
+            paddingBottom: '12px',
+            paddingRight: '14px',
+          }}
+        >
+          <li>
+            Clique em <strong>Abrir Form ↗</strong> no Chrome do computador (logado em{' '}
+            <code>flavio@camaraitapoa.sc.gov.br</code>).
+          </li>
+          <li>
+            Aperte <strong>Cmd + Option + I</strong> (no Mac) ou <strong>F12</strong> (no Windows),
+            clique na aba <strong>Rede</strong> (<em>Network</em>) e recarregue a página (
+            <strong>Cmd + R</strong> / <strong>F5</strong>).
+          </li>
+          <li>
+            Clique com o botão direito no primeiro item <strong>viewform</strong> →{' '}
+            <strong>Copiar</strong> (<em>Copy</em>) → <strong>Copiar como cURL</strong> (
+            <em>Copy as cURL</em>), cole na caixa abaixo e clique em{' '}
+            <strong>Validar e Salvar Sessão</strong>.
+          </li>
+        </ol>
+
         <form
           onSubmit={salvarCookieForms}
-          style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}
+          style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
         >
-          <input
-            type="password"
-            className="input mono"
-            style={{ flex: '1 1 280px', fontSize: '0.82rem' }}
-            placeholder="Cole o cabeçalho Cookie da requisição ao viewform (DevTools → Network)..."
+          <textarea
+            className="textarea mono"
+            rows={3}
+            style={{ fontSize: '0.8rem' }}
+            placeholder="Cole aqui o comando completo de 'Copiar como cURL' (ou apenas o valor do Cookie)..."
             autoComplete="off"
+            spellCheck={false}
+            aria-label="Comando cURL ou Cookie da sessão Google Forms"
             value={cookieInput}
             onChange={(e) => setCookieInput(e.target.value)}
             required
           />
-          <button type="submit" className="btn btn-primary btn-sm" disabled={salvandoCookie}>
-            {salvandoCookie ? 'Validando...' : 'Validar e Salvar Sessão'}
-          </button>
-          {estado?.sessaoFormsConfigurada && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={testandoCookie}
-              onClick={testarCookieForms}
-            >
-              {testandoCookie ? 'Testando...' : 'Testar Sessão'}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={salvandoCookie}>
+              {salvandoCookie ? 'Validando...' : 'Validar e Salvar Sessão'}
             </button>
-          )}
-          <a
-            href={estado?.googleFormsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-secondary btn-sm"
-          >
-            Abrir Form ↗
-          </a>
+            {estado?.sessaoFormsConfigurada && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={testandoCookie}
+                onClick={testarCookieForms}
+              >
+                {testandoCookie ? 'Testando...' : 'Testar Sessão'}
+              </button>
+            )}
+            <a
+              href={estado?.googleFormsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary btn-sm"
+            >
+              Abrir Form ↗
+            </a>
+          </div>
         </form>
       </div>
 

@@ -668,11 +668,39 @@ dialog::backdrop {
 }
 
 .uci-switch {
-  accent-color: var(--emerald-600);
-  width: 22px;
-  height: 22px;
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  border: 1px solid #94a3b8;
   flex-shrink: 0;
   cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.uci-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.uci-switch:checked {
+  background: var(--emerald-600);
+  border-color: var(--emerald-700);
+}
+
+.uci-switch:checked::before {
+  transform: translateX(20px);
 }
 
 .uci-switch:focus-visible {
