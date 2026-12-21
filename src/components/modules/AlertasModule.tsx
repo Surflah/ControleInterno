@@ -3,6 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ativarNotificacoesPushNesteDispositivo } from '@/lib/push-client';
 import type { AlertaOrigem, AlertaPrioridade, AlertaUciRegistro } from '@/core/types';
+import {
+  IconBell,
+  IconRefresh,
+  IconSmartphone,
+} from '@/components/ui/Icons';
 
 interface ContaGmailStatus {
   conta: 'flavio' | 'controleinterno';
@@ -369,7 +374,17 @@ export default function AlertasModule({
               disabled={verificando}
               onClick={verificarAgora}
             >
-              {verificando ? 'Verificando...' : 'Verificar E-mails & Diárias Agora'}
+              {verificando ? (
+                <>
+                  <span className="btn-spinner" aria-hidden="true" />
+                  <span>Verificando...</span>
+                </>
+              ) : (
+                <>
+                  <IconRefresh size={15} />
+                  <span>Verificar E-mails &amp; Diárias Agora</span>
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -377,7 +392,17 @@ export default function AlertasModule({
               disabled={ativandoPush}
               onClick={handleAtivarPush}
             >
-              {ativandoPush ? 'Ativando...' : 'Ativar Notificações no Celular'}
+              {ativandoPush ? (
+                <>
+                  <span className="btn-spinner" aria-hidden="true" />
+                  <span>Ativando...</span>
+                </>
+              ) : (
+                <>
+                  <IconSmartphone size={15} />
+                  <span>Ativar Notificações no Celular</span>
+                </>
+              )}
             </button>
             {(dados?.dispositivosPush || 0) > 0 && (
               <button
@@ -386,7 +411,17 @@ export default function AlertasModule({
                 disabled={testandoPush}
                 onClick={handleTestarPush}
               >
-                {testandoPush ? 'Enviando...' : 'Testar Push'}
+                {testandoPush ? (
+                  <>
+                    <span className="btn-spinner" aria-hidden="true" />
+                    <span>Enviando...</span>
+                  </>
+                ) : (
+                  <>
+                    <IconBell size={15} />
+                    <span>Testar Push</span>
+                  </>
+                )}
               </button>
             )}
           </div>
@@ -454,14 +489,14 @@ export default function AlertasModule({
 
         {/* KPIs */}
         <div className="kpi-grid">
-          <div className="kpi-card" style={{ padding: '16px' }}>
+          <div className="kpi-card kpi-accent-amber" style={{ padding: '16px' }}>
             <span className="kpi-label">Pendências Ativas</span>
             <span className="kpi-value mono">{dados?.pendentesTotal ?? 0}</span>
             <span style={{ fontSize: '0.76rem', color: 'var(--ink-500)' }}>
               Última varredura: {fmtDataHora(dados?.ultimaVerificacaoAlertasEm)}
             </span>
           </div>
-          <div className="kpi-card" style={{ padding: '16px' }}>
+          <div className="kpi-card kpi-accent-cyan" style={{ padding: '16px' }}>
             <span className="kpi-label">Diárias Pendentes CI</span>
             <span className="kpi-value mono" style={{ color: '#0369a1' }}>
               {diariasPendentes}
@@ -472,7 +507,7 @@ export default function AlertasModule({
                 : dados?.ultimoStatusDiarias?.erro || 'Aguardando 1ª leitura'}
             </span>
           </div>
-          <div className="kpi-card" style={{ padding: '16px' }}>
+          <div className="kpi-card kpi-accent-emerald" style={{ padding: '16px' }}>
             <span className="kpi-label">E-mails com Ação</span>
             <span className="kpi-value mono" style={{ color: '#047857' }}>
               {emailsPendentes}
@@ -481,7 +516,7 @@ export default function AlertasModule({
               {dados?.emailsTriadosStats?.total ?? 0} analisados pela IA
             </span>
           </div>
-          <div className="kpi-card" style={{ padding: '16px' }}>
+          <div className="kpi-card kpi-accent-navy" style={{ padding: '16px' }}>
             <span className="kpi-label">Aparelhos Push</span>
             <span className="kpi-value mono">{dados?.dispositivosPush ?? 0}</span>
             <span style={{ fontSize: '0.76rem', color: 'var(--ink-500)' }}>

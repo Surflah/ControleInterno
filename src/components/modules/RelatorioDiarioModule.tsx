@@ -6,6 +6,14 @@ import type {
   NotaDiariaRelatorio,
   RelatorioDiarioRegistro,
 } from '@/core/types';
+import {
+  IconCalendar,
+  IconCopy,
+  IconPlus,
+  IconRefresh,
+  IconSend,
+  IconSparkles,
+} from '@/components/ui/Icons';
 
 interface AtividadeItem {
   fonte: string;
@@ -630,7 +638,17 @@ export default function RelatorioDiarioModule() {
               className="btn btn-primary"
               disabled={salvandoNota || novaNotaTexto.trim().length < 3}
             >
-              {salvandoNota ? 'Salvando...' : 'Salvar Anotação'}
+              {salvandoNota ? (
+                <>
+                  <span className="btn-spinner" aria-hidden="true" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <IconPlus size={16} />
+                  <span>Salvar Anotação</span>
+                </>
+              )}
             </button>
           </form>
 
@@ -717,7 +735,17 @@ export default function RelatorioDiarioModule() {
             disabled={gerandoIA}
             onClick={gerarComIA}
           >
-            {gerandoIA ? 'Gerando texto com IA...' : textoRelatorio ? 'Regerar Texto com IA' : 'Gerar Texto com IA'}
+            {gerandoIA ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                <span>Gerando texto com IA...</span>
+              </>
+            ) : (
+              <>
+                <IconSparkles size={16} />
+                <span>{textoRelatorio ? 'Regerar Texto com IA' : 'Gerar Texto com IA'}</span>
+              </>
+            )}
           </button>
         </div>
 
@@ -760,7 +788,12 @@ export default function RelatorioDiarioModule() {
               disabled={sorteando}
               onClick={sortearHorario}
             >
-              Sortear outro horário
+              {sorteando ? (
+                <span className="btn-spinner" aria-hidden="true" />
+              ) : (
+                <IconRefresh size={14} />
+              )}
+              <span>Sortear outro horário</span>
             </button>
           </div>
 
@@ -771,7 +804,8 @@ export default function RelatorioDiarioModule() {
               disabled={!textoRelatorio.trim()}
               onClick={copiarTextoRelatorio}
             >
-              Copiar Texto
+              <IconCopy size={15} />
+              <span>Copiar Texto</span>
             </button>
             <button
               type="button"
@@ -779,7 +813,17 @@ export default function RelatorioDiarioModule() {
               disabled={salvando || !textoRelatorio.trim() || rel?.status === 'ENVIADO'}
               onClick={aprovarEAgendar}
             >
-              {salvando ? 'Agendando...' : 'Aprovar e Agendar Envio'}
+              {salvando ? (
+                <>
+                  <span className="btn-spinner" aria-hidden="true" />
+                  <span>Agendando...</span>
+                </>
+              ) : (
+                <>
+                  <IconCalendar size={15} />
+                  <span>Aprovar e Agendar Envio</span>
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -787,7 +831,17 @@ export default function RelatorioDiarioModule() {
               disabled={enviando || !textoRelatorio.trim()}
               onClick={aprovarEEnviarAgora}
             >
-              {enviando ? 'Enviando...' : 'Aprovar e Enviar Agora'}
+              {enviando ? (
+                <>
+                  <span className="btn-spinner" aria-hidden="true" />
+                  <span>Enviando...</span>
+                </>
+              ) : (
+                <>
+                  <IconSend size={15} />
+                  <span>Aprovar e Enviar Agora</span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -823,97 +877,103 @@ export default function RelatorioDiarioModule() {
       </div>
 
       {/* Configuração da Sessão Google Forms */}
-      <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+      <details
+        className="surface-card config-details"
+        open={!estado?.sessaoFormsConfigurada}
+      >
+        <summary>
           <div>
             <h3 style={{ fontSize: '1rem', fontWeight: 800 }}>
               Sessão Autenticada do Google Forms (flavio@camaraitapoa.sc.gov.br)
             </h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--ink-500)' }}>
-              Como o formulário é restrito à Câmara e você preenche como servidor, conecte sua
-              sessão do Chrome uma vez para envio automático após aprovação (sem cópia por e-mail).
+            <p style={{ fontSize: '0.82rem', color: 'var(--ink-500)', marginTop: '2px' }}>
+              {estado?.sessaoFormsConfigurada
+                ? 'Sessão conectada e pronta para envio automático. Clique para expandir ou atualizar.'
+                : 'Como o formulário é restrito à Câmara e você preenche como servidor, conecte sua sessão do Chrome uma vez para envio automático após aprovação (sem cópia por e-mail).'}
             </p>
           </div>
           <span className={`badge ${estado?.sessaoFormsConfigurada ? 'badge-ok' : 'badge-warn'}`}>
             {estado?.sessaoFormsConfigurada ? 'Configurada' : 'Pendente'}
           </span>
-        </div>
+        </summary>
 
-        <ol
-          style={{
-            margin: 0,
-            paddingLeft: '20px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-            fontSize: '0.83rem',
-            color: 'var(--ink-700)',
-            background: 'var(--bg-subtle)',
-            border: '1px solid var(--border)',
-            borderRadius: '12px',
-            paddingTop: '12px',
-            paddingBottom: '12px',
-            paddingRight: '14px',
-          }}
-        >
-          <li>
-            Clique em <strong>Abrir Form ↗</strong> no Chrome do computador (logado em{' '}
-            <code>flavio@camaraitapoa.sc.gov.br</code>).
-          </li>
-          <li>
-            Aperte <strong>Cmd + Option + I</strong> (no Mac) ou <strong>F12</strong> (no Windows),
-            clique na aba <strong>Rede</strong> (<em>Network</em>) e recarregue a página (
-            <strong>Cmd + R</strong> / <strong>F5</strong>).
-          </li>
-          <li>
-            Clique com o botão direito no primeiro item <strong>viewform</strong> →{' '}
-            <strong>Copiar</strong> (<em>Copy</em>) → <strong>Copiar como cURL</strong> (
-            <em>Copy as cURL</em>), cole na caixa abaixo e clique em{' '}
-            <strong>Validar e Salvar Sessão</strong>.
-          </li>
-        </ol>
+        <div className="config-details-body">
+          <ol
+            style={{
+              margin: 0,
+              paddingLeft: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              fontSize: '0.83rem',
+              color: 'var(--ink-700)',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border)',
+              borderRadius: '12px',
+              paddingTop: '12px',
+              paddingBottom: '12px',
+              paddingRight: '14px',
+            }}
+          >
+            <li>
+              Clique em <strong>Abrir Form ↗</strong> no Chrome do computador (logado em{' '}
+              <code>flavio@camaraitapoa.sc.gov.br</code>).
+            </li>
+            <li>
+              Aperte <strong>Cmd + Option + I</strong> (no Mac) ou <strong>F12</strong> (no Windows),
+              clique na aba <strong>Rede</strong> (<em>Network</em>) e recarregue a página (
+              <strong>Cmd + R</strong> / <strong>F5</strong>).
+            </li>
+            <li>
+              Clique com o botão direito no primeiro item <strong>viewform</strong> →{' '}
+              <strong>Copiar</strong> (<em>Copy</em>) → <strong>Copiar como cURL</strong> (
+              <em>Copy as cURL</em>), cole na caixa abaixo e clique em{' '}
+              <strong>Validar e Salvar Sessão</strong>.
+            </li>
+          </ol>
 
-        <form
-          onSubmit={salvarCookieForms}
-          style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
-        >
-          <textarea
-            className="textarea mono"
-            rows={3}
-            style={{ fontSize: '0.8rem' }}
-            placeholder="Cole aqui o comando completo de 'Copiar como cURL' (ou apenas o valor do Cookie)..."
-            autoComplete="off"
-            spellCheck={false}
-            aria-label="Comando cURL ou Cookie da sessão Google Forms"
-            value={cookieInput}
-            onChange={(e) => setCookieInput(e.target.value)}
-            required
-          />
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={salvandoCookie}>
-              {salvandoCookie ? 'Validando...' : 'Validar e Salvar Sessão'}
-            </button>
-            {estado?.sessaoFormsConfigurada && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={testandoCookie}
-                onClick={testarCookieForms}
-              >
-                {testandoCookie ? 'Testando...' : 'Testar Sessão'}
+          <form
+            onSubmit={salvarCookieForms}
+            style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+          >
+            <textarea
+              className="textarea mono"
+              rows={3}
+              style={{ fontSize: '0.8rem' }}
+              placeholder="Cole aqui o comando completo de 'Copiar como cURL' (ou apenas o valor do Cookie)..."
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Comando cURL ou Cookie da sessão Google Forms"
+              value={cookieInput}
+              onChange={(e) => setCookieInput(e.target.value)}
+              required
+            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={salvandoCookie}>
+                {salvandoCookie ? 'Validando...' : 'Validar e Salvar Sessão'}
               </button>
-            )}
-            <a
-              href={estado?.googleFormsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-secondary btn-sm"
-            >
-              Abrir Form ↗
-            </a>
-          </div>
-        </form>
-      </div>
+              {estado?.sessaoFormsConfigurada && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={testandoCookie}
+                  onClick={testarCookieForms}
+                >
+                  {testandoCookie ? 'Testando...' : 'Testar Sessão'}
+                </button>
+              )}
+              <a
+                href={estado?.googleFormsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+              >
+                Abrir Form ↗
+              </a>
+            </div>
+          </form>
+        </div>
+      </details>
 
       {/* Histórico */}
       <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

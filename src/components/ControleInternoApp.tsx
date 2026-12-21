@@ -12,6 +12,15 @@ import DivisorPdfModule from '@/components/modules/DivisorPdfModule';
 import GmailModule from '@/components/modules/GmailModule';
 import AdminModule from '@/components/modules/AdminModule';
 import { registrarServiceWorkerPWA } from '@/lib/push-client';
+import {
+  getModuleIcon,
+  IconBell,
+  IconDashboard,
+  IconExternalLink,
+  IconFileText,
+  IconLogout,
+  IconMenu,
+} from '@/components/ui/Icons';
 
 interface Props {
   sessaoInicial: SessaoUsuario;
@@ -144,7 +153,10 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
                       className={`nav-item ${moduloAtivo === item.id ? 'active' : ''}`}
                       onClick={() => navegarPara(item.id)}
                     >
-                      <span>{item.titulo}</span>
+                      <span className="nav-item-main">
+                        <span className="nav-icon">{getModuleIcon(item.id, 18)}</span>
+                        <span>{item.titulo}</span>
+                      </span>
                       {item.id === 'alertas' && alertasPendentes > 0 ? (
                         <span
                           className="nav-pill"
@@ -235,18 +247,10 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
             <button
               type="button"
               onClick={handleLogout}
-              style={{
-                padding: '6px 10px',
-                borderRadius: '8px',
-                border: '1px solid rgba(248, 113, 113, 0.35)',
-                background: 'rgba(239, 68, 68, 0.12)',
-                color: '#fca5a5',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
+              className="sidebar-logout-btn"
             >
-              Sair
+              <IconLogout size={14} />
+              <span>Sair</span>
             </button>
           </div>
         </div>
@@ -254,20 +258,21 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
 
       <div className="main-area">
         <header className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
             <button
               type="button"
               className="btn btn-secondary btn-sm mobile-menu-btn"
               onClick={() => setSidebarAberta(true)}
               aria-label="Abrir menu de módulos"
             >
-              ☰ Menu
+              <IconMenu size={16} />
+              <span>Menu</span>
             </button>
-            <div>
-              <h1 style={{ fontSize: '1.24rem', fontWeight: 800, color: '#0f172a' }}>
+            <div style={{ minWidth: 0 }}>
+              <h1 style={{ fontSize: '1.22rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.25 }}>
                 {defAtiva.titulo}
               </h1>
-              <p style={{ fontSize: '0.84rem', color: '#64748b' }}>
+              <p className="topbar-subtitle">
                 {defAtiva.subtitulo}
               </p>
             </div>
@@ -280,36 +285,39 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
               rel="noopener noreferrer"
               className="btn btn-secondary btn-sm"
             >
-              Portal de Sistemas ↗
+              <span>Portal de Sistemas</span>
+              <IconExternalLink size={14} />
             </a>
           </div>
         </header>
 
         <main className="content-wrap">
-          {moduloAtivo === 'dashboard' && (
-            <DashboardModule onSelectModule={navegarPara} />
-          )}
-          {moduloAtivo === 'alertas' && (
-            <AlertasModule onPendentesChange={setAlertasPendentes} />
-          )}
-          {moduloAtivo === 'relatorio-diario' && <RelatorioDiarioModule />}
-          {moduloAtivo === 'parecer-rh' && <ParecerRhModule />}
-          {moduloAtivo === 'holerites' && (
-            <DivisorPdfModule
-              key={`HOLERITE-${competenciaInicialPdf}`}
-              tipo="HOLERITE"
-              competenciaInicial={competenciaInicialPdf}
-            />
-          )}
-          {moduloAtivo === 'espelho-ponto' && (
-            <DivisorPdfModule
-              key={`ESPELHO_PONTO-${competenciaInicialPdf}`}
-              tipo="ESPELHO_PONTO"
-              competenciaInicial={competenciaInicialPdf}
-            />
-          )}
-          {moduloAtivo === 'anexos-gmail' && <GmailModule />}
-          {moduloAtivo === 'configuracoes' && <AdminModule />}
+          <div key={moduloAtivo} className="fade-in-panel">
+            {moduloAtivo === 'dashboard' && (
+              <DashboardModule onSelectModule={navegarPara} />
+            )}
+            {moduloAtivo === 'alertas' && (
+              <AlertasModule onPendentesChange={setAlertasPendentes} />
+            )}
+            {moduloAtivo === 'relatorio-diario' && <RelatorioDiarioModule />}
+            {moduloAtivo === 'parecer-rh' && <ParecerRhModule />}
+            {moduloAtivo === 'holerites' && (
+              <DivisorPdfModule
+                key={`HOLERITE-${competenciaInicialPdf}`}
+                tipo="HOLERITE"
+                competenciaInicial={competenciaInicialPdf}
+              />
+            )}
+            {moduloAtivo === 'espelho-ponto' && (
+              <DivisorPdfModule
+                key={`ESPELHO_PONTO-${competenciaInicialPdf}`}
+                tipo="ESPELHO_PONTO"
+                competenciaInicial={competenciaInicialPdf}
+              />
+            )}
+            {moduloAtivo === 'anexos-gmail' && <GmailModule />}
+            {moduloAtivo === 'configuracoes' && <AdminModule />}
+          </div>
         </main>
       </div>
 
@@ -320,6 +328,7 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
           className={`mobile-bottom-btn ${moduloAtivo === 'dashboard' ? 'active' : ''}`}
           onClick={() => navegarPara('dashboard')}
         >
+          <IconDashboard size={19} />
           <span>Início</span>
         </button>
         <button
@@ -327,6 +336,7 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
           className={`mobile-bottom-btn ${moduloAtivo === 'alertas' ? 'active' : ''}`}
           onClick={() => navegarPara('alertas')}
         >
+          <IconBell size={19} />
           <span>Alertas</span>
           {alertasPendentes > 0 && (
             <span className="mobile-bottom-badge">{alertasPendentes}</span>
@@ -337,6 +347,7 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
           className={`mobile-bottom-btn ${moduloAtivo === 'relatorio-diario' ? 'active' : ''}`}
           onClick={() => navegarPara('relatorio-diario')}
         >
+          <IconFileText size={19} />
           <span>Relatório</span>
         </button>
         <button
@@ -344,6 +355,7 @@ export default function ControleInternoApp({ sessaoInicial }: Props) {
           className="mobile-bottom-btn"
           onClick={() => setSidebarAberta(true)}
         >
+          <IconMenu size={19} />
           <span>Menu</span>
         </button>
       </nav>

@@ -6,6 +6,18 @@ import type {
   CompetenciaEnvioStatus,
   ParecerRHRegistro,
 } from '@/core/types';
+import {
+  IconArrowRight,
+  IconBell,
+  IconCheck,
+  IconClock,
+  IconExternalLink,
+  IconFileText,
+  IconInbox,
+  IconReceipt,
+  IconRefresh,
+  IconUserCheck,
+} from '@/components/ui/Icons';
 
 interface DashboardData {
   anoAtual: number;
@@ -79,7 +91,7 @@ export default function DashboardModule({
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
       {/* KPIs */}
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <div className="kpi-card kpi-accent-emerald">
           <span className="kpi-label">Próximo Parecer RH ({dados?.anoAtual})</span>
           <span className="kpi-value mono" style={{ color: '#047857' }}>
             Nº {dados?.proximoNumeroParecer || '—'}
@@ -89,7 +101,7 @@ export default function DashboardModule({
           </span>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card kpi-accent-navy">
           <span className="kpi-label">Data Oficial de Emissão</span>
           <span className="kpi-value" style={{ fontSize: '1.22rem', marginTop: '4px' }}>
             {dados?.hoje?.extenso || '—'}
@@ -99,7 +111,7 @@ export default function DashboardModule({
           </span>
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card kpi-accent-cyan">
           <span className="kpi-label">Pasta Pareceres {dados?.anoAtual}</span>
           <div>
             {dados?.pastaAnoConfigurada ? (
@@ -113,14 +125,23 @@ export default function DashboardModule({
               href={`https://drive.google.com/drive/folders/${dados.pastaAno.folderId}`}
               target="_blank"
               rel="noopener noreferrer"
-              style={{ fontSize: '0.8rem', color: '#0284c7', fontWeight: 600, marginTop: '4px' }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '0.8rem',
+                color: '#0284c7',
+                fontWeight: 600,
+                marginTop: '4px',
+              }}
             >
-              Abrir pasta {dados.anoAtual} no Drive ↗
+              <span>Abrir pasta {dados.anoAtual} no Drive</span>
+              <IconExternalLink size={13} />
             </a>
           )}
         </div>
 
-        <div className="kpi-card">
+        <div className="kpi-card kpi-accent-emerald">
           <span className="kpi-label">Integração Google Drive & Docs</span>
           <div>
             {dados?.googleStatus?.conectado ? (
@@ -161,7 +182,17 @@ export default function DashboardModule({
             disabled={sincronizandoDrive}
             onClick={atualizarCompetenciasNoDrive}
           >
-            {sincronizandoDrive ? 'Conferindo no Drive...' : '↻ Conferir no Google Drive'}
+            {sincronizandoDrive ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                <span>Conferindo no Drive...</span>
+              </>
+            ) : (
+              <>
+                <IconRefresh size={15} />
+                <span>Conferir no Google Drive</span>
+              </>
+            )}
           </button>
         </div>
 
@@ -201,8 +232,9 @@ export default function DashboardModule({
               )}
             </div>
           ) : (
-            <div style={{ color: '#065f46', fontWeight: 600 }}>
-              ✓ Todos os meses fechados recentes já foram enviados para o Google Drive!
+            <div style={{ color: '#065f46', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <IconCheck size={16} />
+              <span>Todos os meses fechados recentes já foram enviados para o Google Drive!</span>
             </div>
           )}
         </div>
@@ -328,132 +360,126 @@ export default function DashboardModule({
 
       {/* Atalhos Rápidos dos Módulos */}
       <div className="surface-card">
-        <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '14px' }}>
-          Acesso Rápido aos Módulos
-        </h2>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: '14px',
+          }}
+        >
+          <h2 style={{ fontSize: '1.05rem', fontWeight: 800 }}>
+            Acesso Rápido aos Módulos
+          </h2>
+          <span style={{ fontSize: '0.78rem', color: 'var(--ink-500)', fontWeight: 600 }}>
+            6 áreas operacionais
+          </span>
+        </div>
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
             gap: '14px',
           }}
         >
           <button
             type="button"
+            className="module-action-card"
             onClick={() => onSelectModule('alertas')}
-            style={{
-              textAlign: 'left',
-              padding: '18px',
-              borderRadius: '14px',
-              border: '1px solid #fecaca',
-              background: '#fef2f2',
-              cursor: 'pointer',
-            }}
           >
-            <div style={{ fontWeight: 800, color: '#991b1b', fontSize: '0.98rem' }}>
-              Alertas & Tarefas (E-mails & Diárias) →
+            <div className="module-action-head">
+              <span className="module-action-icon tone-red">
+                <IconBell size={19} />
+              </span>
+              <IconArrowRight size={16} className="btn-arrow" />
             </div>
-            <p style={{ fontSize: '0.82rem', color: '#b91c1c', marginTop: '4px' }}>
+            <div className="module-action-title">Alertas &amp; Tarefas (E-mails &amp; Diárias)</div>
+            <p className="module-action-desc">
               Triagem automática com IA de flavio@ e controleinterno@ (somente leitura) + Diárias 2.0 + Push no celular.
             </p>
           </button>
 
           <button
             type="button"
+            className="module-action-card"
             onClick={() => onSelectModule('relatorio-diario')}
-            style={{
-              textAlign: 'left',
-              padding: '18px',
-              borderRadius: '14px',
-              border: '1px solid #a7f3d0',
-              background: '#f0fdfa',
-              cursor: 'pointer',
-            }}
           >
-            <div style={{ fontWeight: 800, color: '#115e59', fontSize: '0.98rem' }}>
-              Relatório Diário IA (Google Forms) →
+            <div className="module-action-head">
+              <span className="module-action-icon tone-teal">
+                <IconFileText size={19} />
+              </span>
+              <IconArrowRight size={16} className="btn-arrow" />
             </div>
-            <p style={{ fontSize: '0.82rem', color: '#0f766e', marginTop: '4px' }}>
+            <div className="module-action-title">Relatório Diário IA (Google Forms)</div>
+            <p className="module-action-desc">
               Gera minuta com base na Resolução nº 7/2014 e Arquivo Geral, com modo recesso e envio após aprovação.
             </p>
           </button>
 
           <button
             type="button"
+            className="module-action-card"
             onClick={() => onSelectModule('parecer-rh')}
-            style={{
-              textAlign: 'left',
-              padding: '18px',
-              borderRadius: '14px',
-              border: '1px solid #a7f3d0',
-              background: '#ecfdf5',
-              cursor: 'pointer',
-            }}
           >
-            <div style={{ fontWeight: 800, color: '#065f46', fontSize: '0.98rem' }}>
-              Emitir Parecer RH (Nomeação / Exoneração) →
+            <div className="module-action-head">
+              <span className="module-action-icon tone-emerald">
+                <IconUserCheck size={19} />
+              </span>
+              <IconArrowRight size={16} className="btn-arrow" />
             </div>
-            <p style={{ fontSize: '0.82rem', color: '#047857', marginTop: '4px' }}>
+            <div className="module-action-title">Emitir Parecer RH (Nomeação / Exoneração)</div>
+            <p className="module-action-desc">
               Digite apenas Nome e CPF. Numeração {dados?.proximoNumeroParecer} e assinatura integrada ao Itapoá Sign.
             </p>
           </button>
 
           <button
             type="button"
+            className="module-action-card"
             onClick={() => onSelectModule('holerites')}
-            style={{
-              textAlign: 'left',
-              padding: '18px',
-              borderRadius: '14px',
-              border: '1px solid #bae6fd',
-              background: '#f0f9ff',
-              cursor: 'pointer',
-            }}
           >
-            <div style={{ fontWeight: 800, color: '#075985', fontSize: '0.98rem' }}>
-              Dividir & Arquivar Holerites →
+            <div className="module-action-head">
+              <span className="module-action-icon tone-cyan">
+                <IconReceipt size={19} />
+              </span>
+              <IconArrowRight size={16} className="btn-arrow" />
             </div>
-            <p style={{ fontSize: '0.82rem', color: '#0369a1', marginTop: '4px' }}>
+            <div className="module-action-title">Dividir &amp; Arquivar Holerites</div>
+            <p className="module-action-desc">
               Reconhece acentos (ex: Márcio), agrupa 2+ páginas e arquiva em Servidores e Vereadores.
             </p>
           </button>
 
           <button
             type="button"
+            className="module-action-card"
             onClick={() => onSelectModule('espelho-ponto')}
-            style={{
-              textAlign: 'left',
-              padding: '18px',
-              borderRadius: '14px',
-              border: '1px solid #ddd6fe',
-              background: '#f5f3ff',
-              cursor: 'pointer',
-            }}
           >
-            <div style={{ fontWeight: 800, color: '#5b21b6', fontSize: '0.98rem' }}>
-              Dividir & Arquivar Espelho Ponto →
+            <div className="module-action-head">
+              <span className="module-action-icon tone-indigo">
+                <IconClock size={19} />
+              </span>
+              <IconArrowRight size={16} className="btn-arrow" />
             </div>
-            <p style={{ fontSize: '0.82rem', color: '#6d28d9', marginTop: '4px' }}>
+            <div className="module-action-title">Dividir &amp; Arquivar Espelho Ponto</div>
+            <p className="module-action-desc">
               Une múltiplas folhas por servidor e permite criar ou vincular pastas ausentes na hora.
             </p>
           </button>
 
           <button
             type="button"
+            className="module-action-card"
             onClick={() => onSelectModule('anexos-gmail')}
-            style={{
-              textAlign: 'left',
-              padding: '18px',
-              borderRadius: '14px',
-              border: '1px solid #fde68a',
-              background: '#fffbeb',
-              cursor: 'pointer',
-            }}
           >
-            <div style={{ fontWeight: 800, color: '#92400e', fontSize: '0.98rem' }}>
-              Arquivo Geral Automático (E-mail & IA) →
+            <div className="module-action-head">
+              <span className="module-action-icon tone-amber">
+                <IconInbox size={19} />
+              </span>
+              <IconArrowRight size={16} className="btn-arrow" />
             </div>
-            <p style={{ fontSize: '0.82rem', color: '#b45309', marginTop: '4px' }}>
+            <div className="module-action-title">Arquivo Geral Automático (E-mail &amp; IA)</div>
+            <p className="module-action-desc">
               Classifica automaticamente PDFs e ODTs de arquivo@camaraitapoa.sc.gov.br com IA Gemini, relatórios e memória de decisões.
             </p>
           </button>
