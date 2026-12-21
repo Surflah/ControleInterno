@@ -355,19 +355,52 @@ export async function executarCicloArquivamentoAutomaticoGmail(params?: {
     const labelId = await obterOuCriarLabelGmail(gmail);
     const startEpoch = obterStartEpochArquivoGeral();
 
-    const query = `has:attachment -label:${GMAIL_LABEL_ARQUIVADO} -in:trash -in:spam after:${startEpoch}`;
-    const listRes = await gmail.users.messages.list({
-      userId: 'me',
-      q: query,
-      maxResults: params?.maxMensagens || 20,
-    });
+    // Duas buscas combinadas: no Gmail, -label:<nome> filtra por conversa (thread),
+    // o que escondia respostas (Re:) com novos anexos dentro de threads já marcadas.
+    const [resSemLabel, resRecentes] = await Promise.all([
+      gmail.users.messages.list({
+        userId: 'me',
+        q: `has:attachment -label:${GMAIL_LABEL_ARQUIVADO} -in:trash -in:spam after:${startEpoch}`,
+        maxResults: params?.maxMensagens || 25,
+      }),
+      gmail.users.messages.list({
+        userId: 'me',
+        q: 'has:attachment -in:trash -in:spam newer_than:14d',
+        maxResults: 60,
+      }),
+    ]);
 
-    // Processa do mais antigo para o mais novo
-    const msgStubs = (listRes.data.messages || []).reverse();
+    const mapaStubs = new Map<string, gmail_v1.Schema$Message>();
+    for (const m of [...(resSemLabel.data.messages || []), ...(resRecentes.data.messages || [])]) {
+      if (m.id && !mapaStubs.has(m.id)) {
+        mapaStubs.set(m.id, m);
+      }
+    }
+
+    // Processa do mais antigo para o mais novo (ordem aproximada do Gmail é mais novo primeiro)
+    const msgStubs = Array.from(mapaStubs.values()).reverse();
     const anoPadrao = obterAnoAtualSP();
 
     for (const stub of msgStubs) {
       if (!stub.id) continue;
+
+      // Checa labelIds e internalDate da MENSAGEM INDIVIDUAL (barato, format: 'minimal')
+      const minimalRes = await gmail.users.messages.get({
+        userId: 'me',
+        id: stub.id,
+        format: 'minimal',
+      });
+      const minLabels = minimalRes.data.labelIds || [];
+      if (minLabels.includes(labelId)) {
+        continue;
+      }
+      if (minimalRes.data.internalDate) {
+        const msgEpoch = Math.floor(Number(minimalRes.data.internalDate) / 1000);
+        if (msgEpoch < startEpoch) {
+          continue;
+        }
+      }
+
       mensagensAnalisadas++;
 
       const msgRes = await gmail.users.messages.get({
