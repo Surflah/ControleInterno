@@ -1,3 +1,5 @@
+import http from 'node:http';
+import https from 'node:https';
 import { randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import {
@@ -84,6 +86,42 @@ export interface ResultadoSyncDiarias {
   verificadoEm: string;
 }
 
+function requisitarJsonLocalComHost(
+  urlStr: string,
+  headers: Record<string, string>,
+  timeoutMs = 15_000
+): Promise<{ status: number; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const mod = u.protocol === 'https:' ? https : http;
+    const req = mod.request(
+      {
+        hostname: u.hostname,
+        port: u.port || (u.protocol === 'https:' ? 443 : 80),
+        path: `${u.pathname}${u.search}`,
+        method: 'GET',
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(Buffer.from(c)));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode || 0,
+            bodyText: Buffer.concat(chunks).toString('utf-8'),
+          });
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error('Tempo limite ao consultar Diárias 2.0.'));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 export async function sincronizarAlertasDiarias(): Promise<ResultadoSyncDiarias> {
   const verificadoEm = new Date().toISOString();
   try {
@@ -96,22 +134,23 @@ export async function sincronizarAlertasDiarias(): Promise<ResultadoSyncDiarias>
       Authorization: `Bearer ${token}`,
       'X-Active-Role': 'controle-interno',
       'X-Forwarded-Proto': 'https',
+      Accept: 'application/json',
     };
     if (baseUrl.includes('127.0.0.1') || baseUrl.includes('localhost')) {
       headers['Host'] = hostHeader;
     }
 
-    const res = await fetch(`${baseUrl}/api/processos/?view=action_needed`, {
+    const res = await requisitarJsonLocalComHost(
+      `${baseUrl}/api/processos/?view=action_needed`,
       headers,
-      signal: AbortSignal.timeout(15_000),
-      cache: 'no-store',
-    });
+      15_000
+    );
 
-    if (!res.ok) {
+    if (res.status < 200 || res.status >= 300) {
       throw new Error(`Diárias 2.0 respondeu HTTP ${res.status}.`);
     }
 
-    const raw = await res.json();
+    const raw = JSON.parse(res.bodyText);
     const lista: ProcessoDiariaAPI[] = Array.isArray(raw)
       ? raw
       : Array.isArray(raw?.results)
