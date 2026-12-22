@@ -23,8 +23,11 @@ import {
   montarUrlFormularioPreenchido,
   obterDataAtualSP,
   obterDiaSemanaDeDataIso,
+  obterOuCriarTokenExtensaoForms,
   obterSchemaGoogleFormsCache,
+  obterStatusExtensaoChrome,
   obterStatusSessaoForms,
+  regenerarTokenExtensaoForms,
   salvarCookieSessaoForms,
   sortearHorarioQuebradoDia,
   testarSessaoGoogleForms,
@@ -69,6 +72,8 @@ function montarEstado(dataIsoOverride?: string) {
     schemaFormsCacheado: Boolean(schema),
     googleFormsPrefilledUrl,
     googleFormsUrl: GOOGLE_FORMS_URL,
+    extensaoChrome: obterStatusExtensaoChrome(),
+    tokenExtensao: obterOuCriarTokenExtensaoForms(),
   };
 }
 
@@ -225,7 +230,6 @@ export async function POST(req: NextRequest) {
 
     if (action === 'APROVAR_ENVIAR_AGORA') {
       const diaSemana = obterDiaSemanaDeDataIso(dataIso);
-      const recessoParl = isModoRecessoParlamentarAtivo();
       const existente = obterRelatorioDiarioPorData(dataIso);
       const modalidade: ModalidadeJornada =
         body.modalidade === 'Remota' ? 'Remota' : 'Presencial';
@@ -237,7 +241,8 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const saved = upsertRelatorioDiario({
+      const nowIso = new Date().toISOString();
+      upsertRelatorioDiario({
         dataIso,
         diaSemana,
         modalidade,
@@ -250,23 +255,37 @@ export async function POST(req: NextRequest) {
         notasManuais: String(body.notasManuais || ''),
         textoRelatorio: texto,
         status: 'APROVADO_AGENDADO',
-        horarioAgendadoIso:
-          existente?.horarioAgendadoIso ||
-          sortearHorarioQuebradoDia(dataIso, diaSemana, recessoParl),
-        aprovadoEm: new Date().toISOString(),
+        horarioAgendadoIso: nowIso,
+        aprovadoEm: nowIso,
         enviadoEm: existente?.enviadoEm ?? null,
         erroEnvio: null,
       });
 
-      const rel = await enviarRelatorioAoGoogleForms(saved.id);
+      const ext = obterStatusExtensaoChrome();
       await auditarAcao({
         usuario: sessao.username,
         modulo: 'RELATORIO_DIARIO',
-        acao: 'RELATORIO_ENVIADO_GOOGLE_FORMS',
-        detalhes: `${rel.dataIso} (${rel.modalidade}) enviado ao Google Forms.`,
+        acao: 'RELATORIO_FILA_IMEDIATA_EXTENSAO',
+        detalhes: `${dataIso} (${modalidade}) colocado na fila imediata da extensão Chrome (online=${ext.online}).`,
       });
 
-      return NextResponse.json({ ok: true, enviado: rel, ...montarEstado(dataIso) });
+      return NextResponse.json({
+        ok: true,
+        filaExtensao: true,
+        extensaoOnline: ext.online,
+        ...montarEstado(dataIso),
+      });
+    }
+
+    if (action === 'REGENERAR_TOKEN_EXTENSAO') {
+      regenerarTokenExtensaoForms();
+      await auditarAcao({
+        usuario: sessao.username,
+        modulo: 'RELATORIO_DIARIO',
+        acao: 'TOKEN_EXTENSAO_REGENERADO',
+        detalhes: 'Novo token gerado para a extensão do Chrome.',
+      });
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
     }
 
     if (action === 'REENVIAR_ID') {

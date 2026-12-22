@@ -42,6 +42,12 @@ interface EstadoRelatorioData {
   schemaFormsCacheado: boolean;
   googleFormsPrefilledUrl: string | null;
   googleFormsUrl: string;
+  extensaoChrome: {
+    online: boolean;
+    ultimoPingEm: string | null;
+    emailDetectado: string | null;
+  };
+  tokenExtensao: string;
 }
 
 const NOMES_DIAS = [
@@ -91,10 +97,8 @@ export default function RelatorioDiarioModule() {
   const [sorteando, setSorteando] = useState(false);
   const [mensagem, setMensagem] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
 
-  // Sessão Google Forms
-  const [cookieInput, setCookieInput] = useState('');
-  const [salvandoCookie, setSalvandoCookie] = useState(false);
-  const [testandoCookie, setTestandoCookie] = useState(false);
+  // Token / Extensão Chrome
+  const [regenerandoToken, setRegenerandoToken] = useState(false);
 
   const aplicarEstado = useCallback((d: EstadoRelatorioData) => {
     setEstado(d);
@@ -330,60 +334,42 @@ export default function RelatorioDiarioModule() {
       aplicarEstado(data);
       setMensagem({
         tipo: 'ok',
-        texto: 'Relatório aprovado e enviado com sucesso ao Google Forms!',
+        texto: data.extensaoOnline
+          ? 'Relatório colocado na fila imediata! A extensão do Chrome vai enviar automaticamente em até 1 minuto (sem cópia por e-mail).'
+          : 'Relatório aprovado e colocado na fila! Como a extensão do Chrome está offline agora, ela enviará assim que o Chrome abrir — ou use "Abrir Formulário Já Preenchido".',
       });
     } finally {
       setEnviando(false);
     }
   }
 
-  async function salvarCookieForms(e: React.FormEvent) {
-    e.preventDefault();
-    if (!cookieInput.trim()) return;
-    setSalvandoCookie(true);
+  async function copiarTokenExtensao() {
+    if (!estado?.tokenExtensao) return;
+    await navigator.clipboard.writeText(estado.tokenExtensao);
+    setMensagem({ tipo: 'ok', texto: 'Token de conexão copiado!' });
+  }
+
+  async function regenerarTokenExtensao() {
+    setRegenerandoToken(true);
     setMensagem(null);
     try {
       const res = await fetch('/api/relatorio-diario', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'SALVAR_COOKIE_FORMS', cookie: cookieInput.trim(), dataIso }),
+        body: JSON.stringify({ action: 'REGENERAR_TOKEN_EXTENSAO', dataIso }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setMensagem({ tipo: 'err', texto: data.error || 'Cookie inválido.' });
+        setMensagem({ tipo: 'err', texto: data.error || 'Falha ao regenerar token.' });
         return;
       }
-      setCookieInput('');
       aplicarEstado(data);
       setMensagem({
         tipo: 'ok',
-        texto: `Sessão Google Forms validada (${data.teste?.emailDetectado || 'flavio@camaraitapoa.sc.gov.br'})! Envio automático pronto.`,
+        texto: 'Novo token gerado! Baixe a extensão novamente ou atualize o token no popup do Chrome.',
       });
     } finally {
-      setSalvandoCookie(false);
-    }
-  }
-
-  async function testarCookieForms() {
-    setTestandoCookie(true);
-    setMensagem(null);
-    try {
-      const res = await fetch('/api/relatorio-diario', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'TESTAR_COOKIE_FORMS', dataIso }),
-      });
-      const data = await res.json();
-      if (data.teste?.ok) {
-        setMensagem({
-          tipo: 'ok',
-          texto: `Sessão ativa! Formulário acessível (${data.teste.camposEncontrados?.length ?? 0} campos mapeados).`,
-        });
-      } else {
-        setMensagem({ tipo: 'err', texto: data.teste?.erro || 'Sessão expirada.' });
-      }
-    } finally {
-      setTestandoCookie(false);
+      setRegenerandoToken(false);
     }
   }
 
@@ -974,43 +960,50 @@ export default function RelatorioDiarioModule() {
         )}
       </div>
 
-      {/* Configuração da Sessão Google Forms */}
+      {/* Extensão do Chrome (Zero cURL) */}
       <details
         className="surface-card config-details"
-        open={estado?.sessaoFormsStatus !== 'OK'}
+        open={!estado?.extensaoChrome?.online}
       >
         <summary>
           <div>
             <h3 style={{ fontSize: '1rem', fontWeight: 800 }}>
-              Sessão Autenticada do Google Forms (flavio@camaraitapoa.sc.gov.br)
+              Extensão do Chrome — Envio Automático (Sem cURL)
             </h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--ink-500)', marginTop: '2px' }}>
-              {estado?.sessaoFormsStatus === 'OK'
-                ? 'Sessão conectada e pronta para envio automático (monitoramento keep-alive ativo). Clique para expandir ou atualizar.'
-                : estado?.sessaoFormsStatus === 'EXPIRADA'
-                  ? estado.sessaoFormsErro ||
-                    'A sessão do Google expirou. Renove o cURL abaixo ou use o botão "Abrir Formulário Já Preenchido".'
-                  : 'Cookies de sessão do Google Workspace expiram periodicamente. Conecte seu cURL para envio automático ou use o link pré-preenchido.'}
+              {estado?.extensaoChrome?.online
+                ? `Conectada${estado.extensaoChrome.emailDetectado ? ` (${estado.extensaoChrome.emailDetectado})` : ''} • último sinal às ${fmtHoraSP(estado.extensaoChrome.ultimoPingEm)}. Envia automaticamente usando seu login ativo do Chrome.`
+                : 'Instale uma única vez no Chrome do computador. Ele usa sua sessão Google já aberta por semanas — sem DevTools, sem cURL e sem seus cookies saírem do navegador.'}
             </p>
           </div>
           <span
-            className={`badge ${
-              estado?.sessaoFormsStatus === 'OK'
-                ? 'badge-ok'
-                : estado?.sessaoFormsStatus === 'EXPIRADA'
-                  ? 'badge-err'
-                  : 'badge-warn'
-            }`}
+            className={`badge ${estado?.extensaoChrome?.online ? 'badge-ok' : 'badge-warn'}`}
           >
-            {estado?.sessaoFormsStatus === 'OK'
-              ? 'Configurada'
-              : estado?.sessaoFormsStatus === 'EXPIRADA'
-                ? 'Sessão Expirada — Renovar'
-                : 'Pendente'}
+            {estado?.extensaoChrome?.online
+              ? 'Extensão Conectada'
+              : 'Instalar / Abrir no Chrome'}
           </span>
         </summary>
 
         <div className="config-details-body">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+            <a
+              href="/api/relatorio-diario/extensao/download"
+              className="btn btn-primary btn-sm"
+            >
+              Baixar Extensão Pré-Configurada (.zip)
+            </a>
+            <a
+              href={estado?.googleFormsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary btn-sm"
+            >
+              <span>Abrir Google Forms</span>
+              <IconExternalLink size={14} />
+            </a>
+          </div>
+
           <ol
             style={{
               margin: 0,
@@ -1029,62 +1022,60 @@ export default function RelatorioDiarioModule() {
             }}
           >
             <li>
-              Clique em <strong>Abrir Form ↗</strong> no Chrome do computador (logado em{' '}
-              <code>flavio@camaraitapoa.sc.gov.br</code>).
+              Clique em <strong>Baixar Extensão Pré-Configurada (.zip)</strong> e descompacte a
+              pasta no computador (já vem conectada ao seu Controle Interno).
             </li>
             <li>
-              Aperte <strong>Cmd + Option + I</strong> (no Mac) ou <strong>F12</strong> (no Windows),
-              clique na aba <strong>Rede</strong> (<em>Network</em>) e recarregue a página (
-              <strong>Cmd + R</strong> / <strong>F5</strong>).
+              Abra <code>chrome://extensions</code> no Chrome e ative o{' '}
+              <strong>Modo do desenvolvedor</strong> (canto superior direito).
             </li>
             <li>
-              Clique com o botão direito no primeiro item <strong>viewform</strong> →{' '}
-              <strong>Copiar</strong> (<em>Copy</em>) → <strong>Copiar como cURL</strong> (
-              <em>Copy as cURL</em>), cole na caixa abaixo e clique em{' '}
-              <strong>Validar e Salvar Sessão</strong>.
+              Clique em <strong>Carregar sem compactação</strong> e selecione a pasta descompactada{' '}
+              <code>controle-interno-extensao</code>. Pronto — a extensão sincroniza os campos e
+              ativa o botão <strong>Abrir Formulário Já Preenchido</strong> também no celular!
             </li>
           </ol>
 
-          <form
-            onSubmit={salvarCookieForms}
-            style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
-          >
-            <textarea
-              className="textarea mono"
-              rows={3}
-              style={{ fontSize: '0.8rem' }}
-              placeholder="Cole aqui o comando completo de 'Copiar como cURL' (ou apenas o valor do Cookie)..."
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="Comando cURL ou Cookie da sessão Google Forms"
-              value={cookieInput}
-              onChange={(e) => setCookieInput(e.target.value)}
-              required
-            />
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={salvandoCookie}>
-                {salvandoCookie ? 'Validando...' : 'Validar e Salvar Sessão'}
-              </button>
-              {estado?.sessaoFormsConfigurada && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={testandoCookie}
-                  onClick={testarCookieForms}
-                >
-                  {testandoCookie ? 'Testando...' : 'Testar Sessão'}
-                </button>
-              )}
-              <a
-                href={estado?.googleFormsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+          <details style={{ fontSize: '0.82rem', color: 'var(--ink-700)' }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 700, padding: '4px 0' }}>
+              Token de conexão manual (avançado)
+            </summary>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '8px',
+                alignItems: 'center',
+                marginTop: '8px',
+              }}
+            >
+              <input
+                type="password"
+                readOnly
+                className="input mono"
+                style={{ flex: '1 1 240px', fontSize: '0.78rem', padding: '7px 10px' }}
+                value={estado?.tokenExtensao || ''}
+                aria-label="Token de conexão da extensão"
+              />
+              <button
+                type="button"
                 className="btn btn-secondary btn-sm"
+                onClick={copiarTokenExtensao}
               >
-                Abrir Form ↗
-              </a>
+                <IconCopy size={14} />
+                <span>Copiar Token</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={regenerandoToken}
+                onClick={regenerarTokenExtensao}
+              >
+                <IconRefresh size={14} />
+                <span>{regenerandoToken ? 'Gerando...' : 'Regenerar Token'}</span>
+              </button>
             </div>
-          </form>
+          </details>
         </div>
       </details>
 

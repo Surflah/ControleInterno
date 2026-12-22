@@ -1,7 +1,7 @@
 # Estado do Projeto — Controle Interno (UCI)
 
 ## Status Atual
-- **Fase**: **Implantado e Operacional em Produção (v1.5 — Evolução Visual & Interativa do Frontend + Iconografia Vetorial + Botões Dinâmicos + Mobile PWA)**
+- **Fase**: **Implantado e Operacional em Produção (v1.6 — Extensão Chrome MV3 + Link Pré-Preenchido sem cURL + Correção Mobile Alertas)**
 - **Domínio de Produção**: `https://controleinterno.camaraitapoa.sc.gov.br` (VPS `177.153.60.71`, serviço `controleinterno.service` na porta `3009`, Nginx + SSL Let's Encrypt)
 - **Repositório GitHub**: `https://github.com/Surflah/ControleInterno`
 - **Portal Central**: `https://sistemas.camaraitapoa.sc.gov.br/` (`/var/www/sistemas/index.html`, card `UCI • CONTROLE INTERNO` → `"Emissão de pareceres, auditorias."`)

@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Controle Interno — Relatório Diário",
+  "version": "1.0.0",
+  "description": "Envia automaticamente o Relatório Diário aprovado usando sua sessão ativa do Chrome na Câmara Municipal de Itapoá (sem cURL).",
+  "permissions": ["alarms", "storage", "notifications"],
+  "host_permissions": [
+    "https://docs.google.com/*",
+    "https://accounts.google.com/*",
+    "https://controleinterno.camaraitapoa.sc.gov.br/*"
+  ],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Controle Interno — Relatório Diário",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}

@@ -7,13 +7,13 @@ import {
 import { sincronizarAlertasDiarias } from '@/services/diarias-monitor';
 import { executarTriagemEmailsIA } from '@/services/email-alertas-monitor';
 import {
-  enviarRelatorioAoGoogleForms,
   gerarOuAtualizarRascunhoRelatorioDiario,
   isModoRecessoGeralAtivo,
   isModoRecessoParlamentarAtivo,
   obterDataAtualSP,
-  verificarEManterSessaoGoogleForms,
+  obterStatusExtensaoChrome,
 } from '@/services/relatorio-diario';
+import { enviarPushParaTodosDispositivos } from '@/services/web-push';
 
 interface RotinaDaemonState {
   timer: ReturnType<typeof setInterval> | null;
@@ -21,7 +21,7 @@ interface RotinaDaemonState {
   ultimaTriagemEm: string | null;
   ultimoSlotTriagemKey: string | null;
   ultimoSlotRelatorioKey: string | null;
-  ultimoKeepAliveFormsMs: number;
+  alertasOfflineEnviados: string[];
 }
 
 const g = globalThis as unknown as { __uciRotinaDiariaDaemon?: RotinaDaemonState };
@@ -32,7 +32,7 @@ if (!g.__uciRotinaDiariaDaemon) {
     ultimaTriagemEm: null,
     ultimoSlotTriagemKey: null,
     ultimoSlotRelatorioKey: null,
-    ultimoKeepAliveFormsMs: 0,
+    alertasOfflineEnviados: [],
   };
 }
 
@@ -78,16 +78,27 @@ async function tickRotinaDiaria(): Promise<void> {
 
   st.executandoSlot = true;
   try {
-    // 1) Verifica se existe algum relatório diário já APROVADO aguardando o horário quebrado de envio
+    // 1) Lembrete inteligente: se houver relatório APROVADO aguardando > 15 min e a extensão do Chrome estiver offline, envia 1 Push para envio em 2 cliques pelo link pré-preenchido
     const agendados = listarRelatoriosAprovadosAgendados();
-    for (const rel of agendados) {
-      if (!rel.horarioAgendadoIso) continue;
-      const alvoMs = Date.parse(rel.horarioAgendadoIso);
-      if (!Number.isNaN(alvoMs) && agora.getTime() >= alvoMs) {
-        try {
-          await enviarRelatorioAoGoogleForms(rel.id);
-        } catch (err) {
-          console.error(`Erro no envio agendado do relatório ${rel.dataIso}:`, err);
+    const extStatus = obterStatusExtensaoChrome();
+    if (!extStatus.online) {
+      for (const rel of agendados) {
+        if (!rel.horarioAgendadoIso) continue;
+        const alvoMs = Date.parse(rel.horarioAgendadoIso);
+        const keyAviso = `${rel.id}::${rel.horarioAgendadoIso}`;
+        if (!Array.isArray(st.alertasOfflineEnviados)) st.alertasOfflineEnviados = [];
+        if (
+          !Number.isNaN(alvoMs) &&
+          agora.getTime() - alvoMs >= 15 * 60_000 &&
+          !st.alertasOfflineEnviados.includes(keyAviso)
+        ) {
+          st.alertasOfflineEnviados.push(keyAviso);
+          await enviarPushParaTodosDispositivos({
+            title: 'Relatório pronto — Chrome offline',
+            body: `Toque para abrir o Google Forms pré-preenchido (${rel.dataIso.split('-').reverse().join('/')}) e enviar em 2 cliques.`,
+            url: '/?modulo=relatorio-diario',
+            tag: `relatorio-offline-${rel.dataIso}`,
+          });
         }
       }
     }
@@ -123,20 +134,6 @@ async function tickRotinaDiaria(): Promise<void> {
           dataIso: sp.dataIso,
           notificarPush: true,
         });
-      }
-    }
-
-    // 4) Keep-alive leve da sessão Google Forms a cada 35 min (08:00–21:30, Seg–Sex)
-    if (
-      minutosAgora >= 8 * 60 &&
-      minutosAgora <= 21 * 60 + 30 &&
-      agora.getTime() - (st.ultimoKeepAliveFormsMs || 0) >= 35 * 60_000
-    ) {
-      st.ultimoKeepAliveFormsMs = agora.getTime();
-      try {
-        await verificarEManterSessaoGoogleForms();
-      } catch (err) {
-        console.error('Erro no keep-alive da sessão Google Forms:', err);
       }
     }
   } catch (err) {

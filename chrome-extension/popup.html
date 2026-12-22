@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Controle Interno — Relatório Diário</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="head">
+      <img src="icons/icon-48.png" alt="Brasão" class="logo" />
+      <div>
+        <div class="eyebrow">Câmara Municipal de Itapoá</div>
+        <h1>Controle Interno</h1>
+      </div>
+    </header>
+
+    <main class="card">
+      <div class="status-row">
+        <span class="label">Status</span>
+        <span id="status-badge" class="badge badge-neutral">Verificando...</span>
+      </div>
+      <div class="status-row">
+        <span class="label">Conta Google</span>
+        <span id="google-email" class="value mono">—</span>
+      </div>
+      <div class="status-row">
+        <span class="label">Última verificação</span>
+        <span id="last-check" class="value mono">—</span>
+      </div>
+      <div class="status-row">
+        <span class="label">Próximo envio</span>
+        <span id="next-scheduled" class="value mono">Nenhum agendado</span>
+      </div>
+      <div id="error-box" class="error-box" hidden></div>
+    </main>
+
+    <div class="actions">
+      <button id="btn-check" type="button" class="btn btn-primary">
+        Verificar e Enviar Agora
+      </button>
+      <a
+        id="link-panel"
+        href="https://controleinterno.camaraitapoa.sc.gov.br/?modulo=relatorio-diario"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="btn btn-secondary"
+      >
+        Abrir Painel
+      </a>
+    </div>
+
+    <details class="settings">
+      <summary>Configuração manual (servidor e token)</summary>
+      <form id="config-form" class="form">
+        <label>
+          Servidor
+          <input id="input-server" type="url" required />
+        </label>
+        <label>
+          Token de conexão
+          <input id="input-token" type="password" autocomplete="off" spellcheck="false" required />
+        </label>
+        <button type="submit" class="btn btn-secondary btn-sm">Salvar e Conectar</button>
+      </form>
+    </details>
+
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

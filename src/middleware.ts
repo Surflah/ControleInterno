@@ -7,6 +7,7 @@ export async function middleware(req: NextRequest) {
   if (
     pathname.startsWith('/login') ||
     pathname.startsWith('/api/auth') ||
+    pathname === '/api/relatorio-diario/extensao' ||
     pathname.startsWith('/_next') ||
     pathname.startsWith('/brasao') ||
     pathname.startsWith('/icon-') ||

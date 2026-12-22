@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import {
   atualizarStatusRelatorioDiario,
   coletarAtividadesReaisDoDia,
+  gravarAuditLog,
   limparNotasDiaRelatorio,
   obterRelatorioDiarioPorData,
   obterRelatorioDiarioPorId,
@@ -24,6 +26,9 @@ const SETTING_FORMS_COOKIE = 'GOOGLE_FORMS_COOKIE_SECRET';
 const SETTING_FORMS_SESSION_STATUS = 'GOOGLE_FORMS_SESSION_STATUS';
 const SETTING_FORMS_SESSION_ERROR = 'GOOGLE_FORMS_SESSION_ERROR';
 const SETTING_FORMS_SCHEMA_CACHE = 'GOOGLE_FORMS_SCHEMA_CACHE';
+const SETTING_EXTENSAO_TOKEN = 'EXTENSAO_FORMS_TOKEN';
+const SETTING_EXTENSAO_ULTIMO_PING = 'EXTENSAO_CHROME_ULTIMO_PING';
+const SETTING_EXTENSAO_EMAIL = 'EXTENSAO_CHROME_EMAIL';
 const MODELOS_RELATORIO = ['gemini-flash-latest', 'gemini-flash-lite-latest'] as const;
 
 export type StatusSessaoForms = 'OK' | 'EXPIRADA' | 'NAO_CONFIGURADA';
@@ -192,6 +197,122 @@ export function obterSchemaGoogleFormsCache(): SchemaGoogleFormsCache | null {
 
 function salvarSchemaGoogleFormsCache(schema: SchemaGoogleFormsCache): void {
   salvarSegredoInterno(SETTING_FORMS_SCHEMA_CACHE, JSON.stringify(schema));
+}
+
+// ======================= BRIDGE EXTENSÃO CHROME (MV3) =======================
+
+export function obterOuCriarTokenExtensaoForms(): string {
+  const existente = (obterSegredoInterno(SETTING_EXTENSAO_TOKEN) || '').trim();
+  if (existente.length >= 32) return existente;
+  const novo = crypto.randomBytes(32).toString('hex');
+  salvarSegredoInterno(SETTING_EXTENSAO_TOKEN, novo);
+  return novo;
+}
+
+export function regenerarTokenExtensaoForms(): string {
+  const novo = crypto.randomBytes(32).toString('hex');
+  salvarSegredoInterno(SETTING_EXTENSAO_TOKEN, novo);
+  return novo;
+}
+
+export function validarTokenExtensaoForms(tokenRecebido: string): boolean {
+  const salvo = (obterSegredoInterno(SETTING_EXTENSAO_TOKEN) || '').trim();
+  const recebido = (tokenRecebido || '').trim();
+  if (salvo.length < 32 || recebido.length !== salvo.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(salvo, 'utf8'), Buffer.from(recebido, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+export function registrarHeartbeatExtensaoChrome(emailGoogle?: string | null): void {
+  salvarSegredoInterno(SETTING_EXTENSAO_ULTIMO_PING, new Date().toISOString());
+  if (emailGoogle && emailGoogle.includes('@')) {
+    salvarSegredoInterno(SETTING_EXTENSAO_EMAIL, emailGoogle.trim());
+  }
+}
+
+export function obterStatusExtensaoChrome(): {
+  online: boolean;
+  ultimoPingEm: string | null;
+  emailDetectado: string | null;
+} {
+  const ultimoPingEm = (obterSegredoInterno(SETTING_EXTENSAO_ULTIMO_PING) || '').trim() || null;
+  const emailDetectado = (obterSegredoInterno(SETTING_EXTENSAO_EMAIL) || '').trim() || null;
+  if (!ultimoPingEm) {
+    return { online: false, ultimoPingEm: null, emailDetectado };
+  }
+  const ms = Date.parse(ultimoPingEm);
+  const online = !Number.isNaN(ms) && Date.now() - ms <= 5 * 60_000;
+  return { online, ultimoPingEm, emailDetectado };
+}
+
+export function salvarSchemaDeExtensao(
+  schema: SchemaGoogleFormsCache,
+  emailDetectado?: string | null
+): void {
+  salvarSchemaGoogleFormsCache(schema);
+  registrarHeartbeatExtensaoChrome(emailDetectado);
+}
+
+export async function confirmarEnvioRelatorioPelaExtensao(
+  relatorioId: number,
+  emailUsado?: string | null
+): Promise<RelatorioDiarioRegistro> {
+  const rel = obterRelatorioDiarioPorId(relatorioId);
+  if (!rel) throw new Error('Relatório diário não encontrado.');
+
+  registrarHeartbeatExtensaoChrome(emailUsado);
+
+  const atualizado = atualizarStatusRelatorioDiario({
+    id: rel.id,
+    status: 'ENVIADO',
+    enviadoEm: new Date().toISOString(),
+    erroEnvio: null,
+  })!;
+
+  limparNotasDiaRelatorio(rel.dataIso);
+
+  gravarAuditLog({
+    usuario: 'extensao-chrome',
+    modulo: 'RELATORIO_DIARIO',
+    acao: 'RELATORIO_ENVIADO_EXTENSAO_CHROME',
+    detalhes: `${rel.dataIso} (${rel.modalidade}) enviado via extensão do Chrome (${emailUsado || 'flavio@camaraitapoa.sc.gov.br'}).`,
+    ip: null,
+  });
+
+  await enviarPushParaTodosDispositivos({
+    title: 'Relatório Diário enviado!',
+    body: `Registrado no Google Forms pelo Chrome (${rel.dataIso.split('-').reverse().join('/')}, ${rel.modalidade}).`,
+    url: '/?modulo=relatorio-diario',
+    tag: `relatorio-ok-${rel.dataIso}`,
+  });
+
+  return atualizado;
+}
+
+export async function registrarErroEnvioPelaExtensao(
+  relatorioId: number,
+  erro: string
+): Promise<void> {
+  const rel = obterRelatorioDiarioPorId(relatorioId);
+  if (!rel) return;
+
+  registrarHeartbeatExtensaoChrome();
+
+  atualizarStatusRelatorioDiario({
+    id: rel.id,
+    status: 'ERRO_ENVIO',
+    erroEnvio: erro,
+  });
+
+  await enviarPushParaTodosDispositivos({
+    title: 'Erro ao enviar Relatório pelo Chrome',
+    body: erro,
+    url: '/?modulo=relatorio-diario',
+    tag: `relatorio-err-${rel.dataIso}`,
+  });
 }
 
 function resolverOpcaoDropdown(
