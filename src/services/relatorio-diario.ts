@@ -21,7 +21,24 @@ export const GOOGLE_FORMS_RESPONSE_URL =
 const SETTING_RECESSO_GERAL = 'MODO_RECESSO_GERAL';
 const SETTING_RECESSO_PARLAMENTAR = 'MODO_RECESSO_PARLAMENTAR';
 const SETTING_FORMS_COOKIE = 'GOOGLE_FORMS_COOKIE_SECRET';
+const SETTING_FORMS_SESSION_STATUS = 'GOOGLE_FORMS_SESSION_STATUS';
+const SETTING_FORMS_SESSION_ERROR = 'GOOGLE_FORMS_SESSION_ERROR';
+const SETTING_FORMS_SCHEMA_CACHE = 'GOOGLE_FORMS_SCHEMA_CACHE';
 const MODELOS_RELATORIO = ['gemini-flash-latest', 'gemini-flash-lite-latest'] as const;
+
+export type StatusSessaoForms = 'OK' | 'EXPIRADA' | 'NAO_CONFIGURADA';
+
+export interface SchemaGoogleFormsCache {
+  entryData: string;
+  entryModalidade: string;
+  entryChefia: string;
+  entryRelatorio: string;
+  entryAceite: string;
+  opcoesChefia: string[];
+  opcoesModalidade: string[];
+  opcaoAceite: string;
+  atualizadoEm: string;
+}
 
 /**
  * Síntese oficial das atribuições conforme Resolução nº 7, de 01/07/2014 (Câmara Municipal de Itapoá-SC):
@@ -120,6 +137,104 @@ export function isSessaoFormsConfigurada(): boolean {
   return Boolean((obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim());
 }
 
+export function marcarStatusSessaoForms(
+  status: StatusSessaoForms,
+  erro: string | null = null
+): void {
+  salvarSegredoInterno(SETTING_FORMS_SESSION_STATUS, status);
+  salvarSegredoInterno(SETTING_FORMS_SESSION_ERROR, erro || '');
+}
+
+export function obterStatusSessaoForms(): {
+  configurada: boolean;
+  status: StatusSessaoForms;
+  ultimoErro: string | null;
+} {
+  const configurada = isSessaoFormsConfigurada();
+  if (!configurada) {
+    return {
+      configurada: false,
+      status: 'NAO_CONFIGURADA',
+      ultimoErro: null,
+    };
+  }
+  const raw = obterSegredoInterno(SETTING_FORMS_SESSION_STATUS);
+  const status: StatusSessaoForms =
+    raw === 'EXPIRADA' ? 'EXPIRADA' : raw === 'OK' ? 'OK' : 'OK';
+  const errRaw = (obterSegredoInterno(SETTING_FORMS_SESSION_ERROR) || '').trim();
+  return {
+    configurada: true,
+    status,
+    ultimoErro: status === 'EXPIRADA' ? errRaw || 'Sessão Google expirada. Atualize o Cookie/cURL.' : null,
+  };
+}
+
+export function obterSchemaGoogleFormsCache(): SchemaGoogleFormsCache | null {
+  const raw = (obterSegredoInterno(SETTING_FORMS_SCHEMA_CACHE) || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as SchemaGoogleFormsCache;
+    if (
+      parsed &&
+      parsed.entryData &&
+      parsed.entryModalidade &&
+      parsed.entryChefia &&
+      parsed.entryRelatorio &&
+      parsed.entryAceite
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function salvarSchemaGoogleFormsCache(schema: SchemaGoogleFormsCache): void {
+  salvarSegredoInterno(SETTING_FORMS_SCHEMA_CACHE, JSON.stringify(schema));
+}
+
+function resolverOpcaoDropdown(
+  valorDesejado: string,
+  opcoes: string[]
+): string {
+  const alvo = (valorDesejado || '').trim();
+  if (!opcoes.length) return alvo || 'Presidente';
+  const exata = opcoes.find(
+    (o) => o.trim().toLowerCase() === alvo.toLowerCase()
+  );
+  if (exata) return exata;
+  if (/presiden/i.test(alvo)) {
+    const pres = opcoes.find((o) => /presiden/i.test(o));
+    if (pres) return pres;
+  }
+  return alvo || opcoes[0];
+}
+
+export function montarUrlFormularioPreenchido(params: {
+  dataIso: string;
+  modalidade: ModalidadeJornada;
+  chefiaImediata: string;
+  textoRelatorio: string;
+}): string | null {
+  const schema = obterSchemaGoogleFormsCache();
+  if (!schema) return null;
+
+  const url = new URL(GOOGLE_FORMS_URL);
+  url.searchParams.set('usp', 'pp_url');
+  url.searchParams.set(schema.entryData, params.dataIso);
+  url.searchParams.set(schema.entryModalidade, params.modalidade);
+  url.searchParams.set(
+    schema.entryChefia,
+    resolverOpcaoDropdown(params.chefiaImediata || 'Presidente', schema.opcoesChefia)
+  );
+  if (params.textoRelatorio.trim()) {
+    url.searchParams.set(schema.entryRelatorio, params.textoRelatorio.trim());
+  }
+  url.searchParams.set(schema.entryAceite, schema.opcaoAceite || 'Concordo.');
+  return url.toString();
+}
+
 export function extrairCookieDeEntradaUsuario(raw: string): string {
   const texto = (raw || '').trim();
   if (!texto) return '';
@@ -158,6 +273,7 @@ export function salvarCookieSessaoForms(cookieRaw: string): void {
     );
   }
   salvarSegredoInterno(SETTING_FORMS_COOKIE, limpo);
+  marcarStatusSessaoForms('OK', null);
 }
 
 // ======================= HORÁRIO QUEBRADO =======================
@@ -407,6 +523,7 @@ interface CampoFormParseado {
   label: string;
   entryId: string;
   type: number; // 9=date, 2=radio, 3=dropdown, 0/1=text, 4=checkbox
+  options?: string[];
 }
 
 interface EstruturaFormParseada {
@@ -418,6 +535,9 @@ interface EstruturaFormParseada {
   entryChefia: string | null;
   entryRelatorio: string | null;
   entryAceite: string | null;
+  opcoesChefia: string[];
+  opcoesModalidade: string[];
+  opcaoAceite: string;
   campos: CampoFormParseado[];
 }
 
@@ -437,34 +557,193 @@ function extrairEstruturaDeHtml(html: string): EstruturaFormParseada {
           const label = String(item?.[1] || '').trim();
           const type = Number(item?.[3] ?? -1);
           const entryNum = item?.[4]?.[0]?.[0];
+          const rawOpts = item?.[4]?.[0]?.[1];
+          const options = Array.isArray(rawOpts)
+            ? rawOpts
+                .map((o: unknown) => (Array.isArray(o) ? String(o[0] || '').trim() : ''))
+                .filter(Boolean)
+            : [];
           if (entryNum) {
             campos.push({
               label,
               entryId: `entry.${entryNum}`,
               type,
+              options,
             });
           }
         }
       }
     } catch {
-      // fallback abaixo via regex
+      // fallback abaixo
     }
   }
 
-  const achar = (regex: RegExp) =>
-    campos.find((c) => regex.test(c.label))?.entryId || null;
+  const acharCampo = (regex: RegExp) => campos.find((c) => regex.test(c.label)) || null;
+  const campoData = acharCampo(/data\s+do\s+relat/i) || campos.find((c) => c.type === 9) || null;
+  const campoModalidade = acharCampo(/modalidade/i);
+  const campoChefia = acharCampo(/chefia/i);
+  const campoRelatorio = acharCampo(/relat[oó]rio\s+das\s+atividades/i);
+  const campoAceite = acharCampo(/termo\s+de\s+aceite/i);
 
-  return {
+  const est: EstruturaFormParseada = {
     fbzx: fbzxMatch?.[1] || '',
     dlut: dlutMatch?.[1] || String(Date.now()),
     emailVerificado: emailMatch?.[1] || 'flavio@camaraitapoa.sc.gov.br',
-    entryData: achar(/data\s+do\s+relat/i) || campos.find((c) => c.type === 9)?.entryId || null,
-    entryModalidade: achar(/modalidade/i),
-    entryChefia: achar(/chefia/i),
-    entryRelatorio: achar(/relat[oó]rio\s+das\s+atividades/i),
-    entryAceite: achar(/termo\s+de\s+aceite/i),
+    entryData: campoData?.entryId || null,
+    entryModalidade: campoModalidade?.entryId || null,
+    entryChefia: campoChefia?.entryId || null,
+    entryRelatorio: campoRelatorio?.entryId || null,
+    entryAceite: campoAceite?.entryId || null,
+    opcoesChefia: campoChefia?.options || [],
+    opcoesModalidade: campoModalidade?.options || [],
+    opcaoAceite: campoAceite?.options?.[0] || 'Concordo.',
     campos,
   };
+
+  if (
+    est.entryData &&
+    est.entryModalidade &&
+    est.entryChefia &&
+    est.entryRelatorio &&
+    est.entryAceite
+  ) {
+    salvarSchemaGoogleFormsCache({
+      entryData: est.entryData,
+      entryModalidade: est.entryModalidade,
+      entryChefia: est.entryChefia,
+      entryRelatorio: est.entryRelatorio,
+      entryAceite: est.entryAceite,
+      opcoesChefia: est.opcoesChefia,
+      opcoesModalidade: est.opcoesModalidade,
+      opcaoAceite: est.opcaoAceite,
+      atualizadoEm: new Date().toISOString(),
+    });
+  }
+
+  return est;
+}
+
+function mesclarSetCookiesNoCookieSalvo(
+  res: Response,
+  cookieAtual: string,
+  persistir: boolean
+): string {
+  const hdrs = res.headers as Headers & { getSetCookie?: () => string[] };
+  const setCookies = typeof hdrs.getSetCookie === 'function' ? hdrs.getSetCookie() : [];
+  if (!setCookies.length) return cookieAtual;
+
+  const mapa = new Map<string, string>();
+  for (const parte of cookieAtual.split(';')) {
+    const trimmed = parte.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      mapa.set(trimmed.slice(0, eq).trim(), trimmed.slice(eq + 1).trim());
+    }
+  }
+
+  let mudou = false;
+  for (const sc of setCookies) {
+    const par = sc.split(';')[0]?.trim() || '';
+    const eq = par.indexOf('=');
+    if (eq <= 0) continue;
+    const nome = par.slice(0, eq).trim();
+    const valor = par.slice(eq + 1).trim();
+    if (!nome || valor === 'EXPIRED' || valor === 'deleted') continue;
+    if (mapa.get(nome) !== valor) {
+      mapa.set(nome, valor);
+      mudou = true;
+    }
+  }
+
+  if (!mudou) return cookieAtual;
+  const atualizado = Array.from(mapa.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+  if (persistir) {
+    salvarSegredoInterno(SETTING_FORMS_COOKIE, atualizado);
+  }
+  return atualizado;
+}
+
+function isHtmlTelaLoginGoogle(html: string): boolean {
+  if (html.includes('FB_PUBLIC_LOAD_DATA_')) return false;
+  return (
+    html.includes('ServiceLogin') ||
+    /Acesse a sua conta do Google/i.test(html) ||
+    /Permita que o Google Formul[aá]rios acesse os cookies necess[aá]rios/i.test(html) ||
+    /Sign in - Google Accounts/i.test(html)
+  );
+}
+
+async function buscarViewFormAutenticado(
+  cookieInicial: string,
+  atualizarCookieSalvo: boolean
+): Promise<
+  | { ok: true; cookieAtualizado: string; estrutura: EstruturaFormParseada }
+  | { ok: false; expirada: boolean; erro: string }
+> {
+  const res = await fetch(GOOGLE_FORMS_URL, {
+    method: 'GET',
+    redirect: 'manual',
+    headers: {
+      Cookie: cookieInicial,
+      'User-Agent':
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'pt-BR,pt;q=0.9',
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  const cookieAtualizado = mesclarSetCookiesNoCookieSalvo(
+    res,
+    cookieInicial,
+    atualizarCookieSalvo
+  );
+
+  const loc = res.headers.get('location') || '';
+  if (res.status >= 300 && res.status < 400 && loc.includes('accounts.google.com')) {
+    const erro =
+      'Sessão Google expirada (redirecionou para login). Renove o Cookie/cURL de flavio@camaraitapoa.sc.gov.br.';
+    if (atualizarCookieSalvo) marcarStatusSessaoForms('EXPIRADA', erro);
+    return { ok: false, expirada: true, erro };
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    const erro = `Sessão Google expirada (HTTP ${res.status} — Google pediu login novamente). Renove o Cookie/cURL de flavio@camaraitapoa.sc.gov.br ou use o link pré-preenchido.`;
+    if (atualizarCookieSalvo) marcarStatusSessaoForms('EXPIRADA', erro);
+    return { ok: false, expirada: true, erro };
+  }
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      expirada: false,
+      erro: `Google Forms retornou HTTP ${res.status}.`,
+    };
+  }
+
+  const html = await res.text();
+  if (isHtmlTelaLoginGoogle(html)) {
+    const erro =
+      'Sessão Google expirada (Google exibiu a tela de login/cookies). Renove o Cookie/cURL de flavio@camaraitapoa.sc.gov.br.';
+    if (atualizarCookieSalvo) marcarStatusSessaoForms('EXPIRADA', erro);
+    return { ok: false, expirada: true, erro };
+  }
+
+  const estrutura = extrairEstruturaDeHtml(html);
+  if (estrutura.campos.length === 0) {
+    return {
+      ok: false,
+      expirada: false,
+      erro: 'Página carregada, mas não foi possível mapear os campos do formulário.',
+    };
+  }
+
+  if (atualizarCookieSalvo) {
+    marcarStatusSessaoForms('OK', null);
+  }
+  return { ok: true, cookieAtualizado, estrutura };
 }
 
 export async function testarSessaoGoogleForms(cookieOpcional?: string): Promise<{
@@ -473,10 +752,10 @@ export async function testarSessaoGoogleForms(cookieOpcional?: string): Promise<
   camposEncontrados?: CampoFormParseado[];
   erro?: string;
 }> {
-  const cookie =
-    cookieOpcional !== undefined
-      ? extrairCookieDeEntradaUsuario(cookieOpcional)
-      : (obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim();
+  const usandoSalvo = cookieOpcional === undefined;
+  const cookie = usandoSalvo
+    ? (obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim()
+    : extrairCookieDeEntradaUsuario(cookieOpcional);
   if (!cookie) {
     return {
       ok: false,
@@ -485,56 +764,37 @@ export async function testarSessaoGoogleForms(cookieOpcional?: string): Promise<
   }
 
   try {
-    const res = await fetch(GOOGLE_FORMS_URL, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        Cookie: cookie,
-        'User-Agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml',
-      },
-      signal: AbortSignal.timeout(15_000),
-    });
-
-    const loc = res.headers.get('location') || '';
-    if (res.status >= 300 && res.status < 400 && loc.includes('accounts.google.com')) {
-      return {
-        ok: false,
-        erro: 'Sessão Google expirada ou inválida (redirecionou para login). Atualize o Cookie de flavio@camaraitapoa.sc.gov.br.',
-      };
+    const resultado = await buscarViewFormAutenticado(cookie, usandoSalvo);
+    if (!resultado.ok) {
+      return { ok: false, erro: resultado.erro };
     }
-
-    if (!res.ok) {
-      return { ok: false, erro: `Google Forms retornou HTTP ${res.status}.` };
-    }
-
-    const html = await res.text();
-    if (html.includes('ServiceLogin') && !html.includes('FB_PUBLIC_LOAD_DATA_')) {
-      return {
-        ok: false,
-        erro: 'Google pediu login. Renove o Cookie autenticado de flavio@camaraitapoa.sc.gov.br.',
-      };
-    }
-
-    const est = extrairEstruturaDeHtml(html);
-    if (est.campos.length === 0) {
-      return {
-        ok: false,
-        erro: 'Página carregada, mas não foi possível mapear os campos do formulário.',
-      };
-    }
-
     return {
       ok: true,
-      emailDetectado: est.emailVerificado,
-      camposEncontrados: est.campos,
+      emailDetectado: resultado.estrutura.emailVerificado,
+      camposEncontrados: resultado.estrutura.campos,
     };
   } catch (err) {
     return {
       ok: false,
       erro: err instanceof Error ? err.message : 'Erro ao acessar Google Forms.',
     };
+  }
+}
+
+export async function verificarEManterSessaoGoogleForms(): Promise<void> {
+  const statusAtual = obterStatusSessaoForms();
+  if (!statusAtual.configurada || statusAtual.status !== 'OK') return;
+  const cookie = (obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim();
+  if (!cookie) return;
+
+  const resultado = await buscarViewFormAutenticado(cookie, true);
+  if (!resultado.ok && resultado.expirada) {
+    await enviarPushParaTodosDispositivos({
+      title: 'Sessão do Google Forms expirou',
+      body: 'Renove o cURL do Forms no painel ou envie hoje pelo link pré-preenchido em 2 cliques.',
+      url: '/?modulo=relatorio-diario',
+      tag: 'forms-sessao-expirada',
+    });
   }
 }
 
@@ -547,8 +807,8 @@ export async function enviarRelatorioAoGoogleForms(
     throw new Error('O texto do relatório está vazio.');
   }
 
-  const cookie = (obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim();
-  if (!cookie) {
+  const cookieSalvo = (obterSegredoInterno(SETTING_FORMS_COOKIE) || '').trim();
+  if (!cookieSalvo) {
     const msg =
       'Cookie da sessão Google (flavio@camaraitapoa.sc.gov.br) não configurado. Configure na seção "Sessão Google Forms" ou use o botão de envio manual.';
     atualizarStatusRelatorioDiario({
@@ -566,25 +826,12 @@ export async function enviarRelatorioAoGoogleForms(
   }
 
   try {
-    const viewRes = await fetch(GOOGLE_FORMS_URL, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        Cookie: cookie,
-        'User-Agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      },
-      signal: AbortSignal.timeout(15_000),
-    });
-
-    const loc = viewRes.headers.get('location') || '';
-    if (viewRes.status >= 300 && viewRes.status < 400 && loc.includes('accounts.google.com')) {
-      throw new Error('Sessão Google expirada (login exigido). Atualize o Cookie.');
+    const view = await buscarViewFormAutenticado(cookieSalvo, true);
+    if (!view.ok) {
+      throw new Error(view.erro);
     }
 
-    const html = await viewRes.text();
-    const est = extrairEstruturaDeHtml(html);
-
+    const est = view.estrutura;
     if (!est.entryData || !est.entryModalidade || !est.entryChefia || !est.entryRelatorio || !est.entryAceite) {
       throw new Error(
         `Campos do formulário não mapeados completamente (encontrados: ${est.campos.map((c) => c.label).join(', ') || 'nenhum'}).`
@@ -592,16 +839,24 @@ export async function enviarRelatorioAoGoogleForms(
     }
 
     const [yyyy, mm, dd] = rel.dataIso.split('-');
+    const chefiaValor = resolverOpcaoDropdown(
+      rel.chefiaImediata || 'Presidente',
+      est.opcoesChefia
+    );
+    const aceiteValor = est.opcaoAceite || 'Concordo.';
+
     const body = new URLSearchParams();
     // E-mail verificado obrigatório da organização — SEM marcar "Enviar cópia das respostas para o meu e-mail" (emailReceipt omitido!)
-    body.append('emailAddress', 'flavio@camaraitapoa.sc.gov.br');
+    body.append('emailAddress', est.emailVerificado || 'flavio@camaraitapoa.sc.gov.br');
     body.append(`${est.entryData}_year`, yyyy);
     body.append(`${est.entryData}_month`, String(Number(mm)));
     body.append(`${est.entryData}_day`, String(Number(dd)));
     body.append(est.entryModalidade, rel.modalidade);
-    body.append(est.entryChefia, rel.chefiaImediata || 'Presidente');
+    body.append(`${est.entryModalidade}_sentinel`, '');
+    body.append(est.entryChefia, chefiaValor);
     body.append(est.entryRelatorio, rel.textoRelatorio.trim());
-    body.append(est.entryAceite, 'Concordo.');
+    body.append(est.entryAceite, aceiteValor);
+    body.append(`${est.entryAceite}_sentinel`, '');
     body.append('fvv', '1');
     body.append('pageHistory', '0');
     if (est.fbzx) body.append('fbzx', est.fbzx);
@@ -610,16 +865,25 @@ export async function enviarRelatorioAoGoogleForms(
     const postRes = await fetch(GOOGLE_FORMS_RESPONSE_URL, {
       method: 'POST',
       headers: {
-        Cookie: cookie,
+        Cookie: view.cookieAtualizado,
         'Content-Type': 'application/x-www-form-urlencoded',
         Referer: GOOGLE_FORMS_URL,
         Origin: 'https://docs.google.com',
         'User-Agent':
           'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept-Language': 'pt-BR,pt;q=0.9',
       },
       body: body.toString(),
       signal: AbortSignal.timeout(20_000),
     });
+
+    mesclarSetCookiesNoCookieSalvo(postRes, view.cookieAtualizado, true);
+
+    if (postRes.status === 401 || postRes.status === 403) {
+      const msgExp = `Sessão Google expirada ao enviar (HTTP ${postRes.status}). Renove o Cookie/cURL de flavio@camaraitapoa.sc.gov.br.`;
+      marcarStatusSessaoForms('EXPIRADA', msgExp);
+      throw new Error(msgExp);
+    }
 
     const respHtml = await postRes.text();
     const sucesso =
@@ -633,6 +897,8 @@ export async function enviarRelatorioAoGoogleForms(
         `Google Forms não confirmou o registro da resposta (HTTP ${postRes.status}).`
       );
     }
+
+    marcarStatusSessaoForms('OK', null);
 
     const atualizado = atualizarStatusRelatorioDiario({
       id: rel.id,

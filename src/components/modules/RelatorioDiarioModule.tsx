@@ -8,7 +8,9 @@ import type {
 } from '@/core/types';
 import {
   IconCalendar,
+  IconCheck,
   IconCopy,
+  IconExternalLink,
   IconPlus,
   IconRefresh,
   IconSend,
@@ -34,6 +36,11 @@ interface EstadoRelatorioData {
   recessoGeral: boolean;
   recessoParlamentar: boolean;
   sessaoFormsConfigurada: boolean;
+  sessaoFormsStatus: 'OK' | 'EXPIRADA' | 'NAO_CONFIGURADA';
+  sessaoFormsErro: string | null;
+  opcoesChefia: string[];
+  schemaFormsCacheado: boolean;
+  googleFormsPrefilledUrl: string | null;
   googleFormsUrl: string;
 }
 
@@ -80,6 +87,7 @@ export default function RelatorioDiarioModule() {
   const [gerandoIA, setGerandoIA] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [marcandoManual, setMarcandoManual] = useState(false);
   const [sorteando, setSorteando] = useState(false);
   const [mensagem, setMensagem] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
 
@@ -385,6 +393,39 @@ export default function RelatorioDiarioModule() {
     setMensagem({ tipo: 'ok', texto: 'Texto copiado para a área de transferência!' });
   }
 
+  async function marcarEnviadoManual() {
+    setMarcandoManual(true);
+    setMensagem(null);
+    try {
+      const res = await fetch('/api/relatorio-diario', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'MARCAR_ENVIADO_MANUAL',
+          dataIso,
+          modalidade,
+          chefiaImediata,
+          incluirTransmissaoSessao: incluirTransmissao,
+          incluirComissoes,
+          notasManuais,
+          textoRelatorio,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setMensagem({ tipo: 'err', texto: data.error || 'Falha ao marcar como enviado.' });
+        return;
+      }
+      aplicarEstado(data);
+      setMensagem({
+        tipo: 'ok',
+        texto: `Relatório de ${fmtDataBR(dataIso)} marcado como enviado manualmente! Anotações do expediente limpas.`,
+      });
+    } finally {
+      setMarcandoManual(false);
+    }
+  }
+
   if (carregando && !estado) {
     return (
       <div className="surface-card">
@@ -526,13 +567,31 @@ export default function RelatorioDiarioModule() {
 
           <div className="field">
             <label htmlFor="rel-chefia">Chefia Imediata</label>
-            <input
-              id="rel-chefia"
-              type="text"
-              className="input"
-              value={chefiaImediata}
-              onChange={(e) => setChefiaImediata(e.target.value)}
-            />
+            {estado?.opcoesChefia && estado.opcoesChefia.length > 0 ? (
+              <select
+                id="rel-chefia"
+                className="select"
+                value={chefiaImediata}
+                onChange={(e) => setChefiaImediata(e.target.value)}
+              >
+                {!estado.opcoesChefia.includes(chefiaImediata) && (
+                  <option value={chefiaImediata}>{chefiaImediata}</option>
+                )}
+                {estado.opcoesChefia.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="rel-chefia"
+                type="text"
+                className="input"
+                value={chefiaImediata}
+                onChange={(e) => setChefiaImediata(e.target.value)}
+              />
+            )}
           </div>
         </div>
 
@@ -843,6 +902,32 @@ export default function RelatorioDiarioModule() {
                 </>
               )}
             </button>
+            {estado?.googleFormsPrefilledUrl && (
+              <a
+                href={estado.googleFormsPrefilledUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+              >
+                <IconExternalLink size={15} />
+                <span>Abrir Formulário Já Preenchido</span>
+              </a>
+            )}
+            {rel?.status !== 'ENVIADO' && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={marcandoManual}
+                onClick={marcarEnviadoManual}
+              >
+                {marcandoManual ? (
+                  <span className="btn-spinner" aria-hidden="true" />
+                ) : (
+                  <IconCheck size={15} />
+                )}
+                <span>Já Enviei Manualmente</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -864,14 +949,27 @@ export default function RelatorioDiarioModule() {
             }}
           >
             <span>{rel.erroEnvio}</span>
-            <a
-              href={estado?.googleFormsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-secondary btn-sm"
-            >
-              Abrir Google Forms ↗
-            </a>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {estado?.googleFormsPrefilledUrl && (
+                <a
+                  href={estado.googleFormsPrefilledUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-primary btn-sm"
+                >
+                  <IconExternalLink size={14} />
+                  <span>Abrir Pré-preenchido</span>
+                </a>
+              )}
+              <a
+                href={estado?.googleFormsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+              >
+                Abrir Google Forms ↗
+              </a>
+            </div>
           </div>
         )}
       </div>
@@ -879,7 +977,7 @@ export default function RelatorioDiarioModule() {
       {/* Configuração da Sessão Google Forms */}
       <details
         className="surface-card config-details"
-        open={!estado?.sessaoFormsConfigurada}
+        open={estado?.sessaoFormsStatus !== 'OK'}
       >
         <summary>
           <div>
@@ -887,13 +985,28 @@ export default function RelatorioDiarioModule() {
               Sessão Autenticada do Google Forms (flavio@camaraitapoa.sc.gov.br)
             </h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--ink-500)', marginTop: '2px' }}>
-              {estado?.sessaoFormsConfigurada
-                ? 'Sessão conectada e pronta para envio automático. Clique para expandir ou atualizar.'
-                : 'Como o formulário é restrito à Câmara e você preenche como servidor, conecte sua sessão do Chrome uma vez para envio automático após aprovação (sem cópia por e-mail).'}
+              {estado?.sessaoFormsStatus === 'OK'
+                ? 'Sessão conectada e pronta para envio automático (monitoramento keep-alive ativo). Clique para expandir ou atualizar.'
+                : estado?.sessaoFormsStatus === 'EXPIRADA'
+                  ? estado.sessaoFormsErro ||
+                    'A sessão do Google expirou. Renove o cURL abaixo ou use o botão "Abrir Formulário Já Preenchido".'
+                  : 'Cookies de sessão do Google Workspace expiram periodicamente. Conecte seu cURL para envio automático ou use o link pré-preenchido.'}
             </p>
           </div>
-          <span className={`badge ${estado?.sessaoFormsConfigurada ? 'badge-ok' : 'badge-warn'}`}>
-            {estado?.sessaoFormsConfigurada ? 'Configurada' : 'Pendente'}
+          <span
+            className={`badge ${
+              estado?.sessaoFormsStatus === 'OK'
+                ? 'badge-ok'
+                : estado?.sessaoFormsStatus === 'EXPIRADA'
+                  ? 'badge-err'
+                  : 'badge-warn'
+            }`}
+          >
+            {estado?.sessaoFormsStatus === 'OK'
+              ? 'Configurada'
+              : estado?.sessaoFormsStatus === 'EXPIRADA'
+                ? 'Sessão Expirada — Renovar'
+                : 'Pendente'}
           </span>
         </summary>
 

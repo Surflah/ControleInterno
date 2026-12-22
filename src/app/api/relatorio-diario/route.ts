@@ -18,10 +18,13 @@ import {
   GOOGLE_FORMS_URL,
   isModoRecessoGeralAtivo,
   isModoRecessoParlamentarAtivo,
-  isSessaoFormsConfigurada,
+  marcarStatusSessaoForms,
   modalidadePadraoPorDia,
+  montarUrlFormularioPreenchido,
   obterDataAtualSP,
   obterDiaSemanaDeDataIso,
+  obterSchemaGoogleFormsCache,
+  obterStatusSessaoForms,
   salvarCookieSessaoForms,
   sortearHorarioQuebradoDia,
   testarSessaoGoogleForms,
@@ -33,21 +36,38 @@ function montarEstado(dataIsoOverride?: string) {
   const dataAlvo = dataIsoOverride || hoje.dataIso;
   const diaSemanaAlvo = obterDiaSemanaDeDataIso(dataAlvo);
   const recessoParlamentar = isModoRecessoParlamentarAtivo();
+  const relatorioAtual = obterRelatorioDiarioPorData(dataAlvo);
+  const sessaoForms = obterStatusSessaoForms();
+  const schema = obterSchemaGoogleFormsCache();
+  const modalidadeSugerida = modalidadePadraoPorDia(diaSemanaAlvo);
+  const googleFormsPrefilledUrl = schema
+    ? montarUrlFormularioPreenchido({
+        dataIso: dataAlvo,
+        modalidade: relatorioAtual?.modalidade || modalidadeSugerida,
+        chefiaImediata: relatorioAtual?.chefiaImediata || 'Presidente',
+        textoRelatorio: relatorioAtual?.textoRelatorio || '',
+      })
+    : null;
 
   return {
     hojeDataIso: hoje.dataIso,
     dataAlvo,
     diaSemanaAlvo,
-    modalidadeSugerida: modalidadePadraoPorDia(diaSemanaAlvo),
+    modalidadeSugerida,
     incluirTransmissaoSugerido: diaSemanaAlvo === 1 && !recessoParlamentar,
     incluirComissoesSugerido: diaSemanaAlvo === 2 && !recessoParlamentar,
-    relatorioAtual: obterRelatorioDiarioPorData(dataAlvo),
+    relatorioAtual,
     atividadesHoje: coletarAtividadesReaisDoDia(dataAlvo),
     notasDoDia: listarNotasDiaRelatorio(dataAlvo),
     historico: listarRelatoriosDiariosRecentes(30),
     recessoGeral: isModoRecessoGeralAtivo(),
     recessoParlamentar,
-    sessaoFormsConfigurada: isSessaoFormsConfigurada(),
+    sessaoFormsConfigurada: sessaoForms.configurada,
+    sessaoFormsStatus: sessaoForms.status,
+    sessaoFormsErro: sessaoForms.ultimoErro,
+    opcoesChefia: schema?.opcoesChefia || [],
+    schemaFormsCacheado: Boolean(schema),
+    googleFormsPrefilledUrl,
     googleFormsUrl: GOOGLE_FORMS_URL,
   };
 }
@@ -277,6 +297,60 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
     }
 
+    if (action === 'MARCAR_ENVIADO_MANUAL') {
+      const diaSemana = obterDiaSemanaDeDataIso(dataIso);
+      const recessoParl = isModoRecessoParlamentarAtivo();
+      const existente = obterRelatorioDiarioPorData(dataIso);
+      const modalidade: ModalidadeJornada =
+        body.modalidade === 'Remota'
+          ? 'Remota'
+          : body.modalidade === 'Presencial'
+            ? 'Presencial'
+            : existente?.modalidade || modalidadePadraoPorDia(diaSemana);
+      const texto = String(body.textoRelatorio || existente?.textoRelatorio || '').trim();
+      const nowIso = new Date().toISOString();
+
+      upsertRelatorioDiario({
+        dataIso,
+        diaSemana,
+        modalidade,
+        chefiaImediata:
+          String(body.chefiaImediata || existente?.chefiaImediata || 'Presidente').trim() ||
+          'Presidente',
+        incluirTransmissaoSessao:
+          typeof body.incluirTransmissaoSessao === 'boolean'
+            ? body.incluirTransmissaoSessao
+            : existente?.incluirTransmissaoSessao ?? false,
+        incluirComissoes:
+          typeof body.incluirComissoes === 'boolean'
+            ? body.incluirComissoes
+            : existente?.incluirComissoes ?? false,
+        atividadesColetadasJson:
+          existente?.atividadesColetadasJson ||
+          JSON.stringify(coletarAtividadesReaisDoDia(dataIso)),
+        notasManuais: String(body.notasManuais ?? existente?.notasManuais ?? ''),
+        textoRelatorio: texto,
+        status: 'ENVIADO',
+        horarioAgendadoIso:
+          existente?.horarioAgendadoIso ||
+          sortearHorarioQuebradoDia(dataIso, diaSemana, recessoParl),
+        aprovadoEm: existente?.aprovadoEm || nowIso,
+        enviadoEm: nowIso,
+        erroEnvio: null,
+      });
+
+      limparNotasDiaRelatorio(dataIso);
+
+      await auditarAcao({
+        usuario: sessao.username,
+        modulo: 'RELATORIO_DIARIO',
+        acao: 'RELATORIO_ENVIADO_MANUAL',
+        detalhes: `${dataIso} (${modalidade}) marcado como enviado manualmente.`,
+      });
+
+      return NextResponse.json({ ok: true, ...montarEstado(dataIso) });
+    }
+
     if (action === 'SALVAR_COOKIE_FORMS') {
       const rawCookie = String(body.cookie || '');
       const teste = await testarSessaoGoogleForms(rawCookie);
@@ -287,6 +361,7 @@ export async function POST(req: NextRequest) {
         );
       }
       salvarCookieSessaoForms(rawCookie);
+      marcarStatusSessaoForms('OK', null);
       await auditarAcao({
         usuario: sessao.username,
         modulo: 'RELATORIO_DIARIO',

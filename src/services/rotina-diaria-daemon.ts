@@ -12,6 +12,7 @@ import {
   isModoRecessoGeralAtivo,
   isModoRecessoParlamentarAtivo,
   obterDataAtualSP,
+  verificarEManterSessaoGoogleForms,
 } from '@/services/relatorio-diario';
 
 interface RotinaDaemonState {
@@ -20,6 +21,7 @@ interface RotinaDaemonState {
   ultimaTriagemEm: string | null;
   ultimoSlotTriagemKey: string | null;
   ultimoSlotRelatorioKey: string | null;
+  ultimoKeepAliveFormsMs: number;
 }
 
 const g = globalThis as unknown as { __uciRotinaDiariaDaemon?: RotinaDaemonState };
@@ -30,6 +32,7 @@ if (!g.__uciRotinaDiariaDaemon) {
     ultimaTriagemEm: null,
     ultimoSlotTriagemKey: null,
     ultimoSlotRelatorioKey: null,
+    ultimoKeepAliveFormsMs: 0,
   };
 }
 
@@ -120,6 +123,20 @@ async function tickRotinaDiaria(): Promise<void> {
           dataIso: sp.dataIso,
           notificarPush: true,
         });
+      }
+    }
+
+    // 4) Keep-alive leve da sessão Google Forms a cada 35 min (08:00–21:30, Seg–Sex)
+    if (
+      minutosAgora >= 8 * 60 &&
+      minutosAgora <= 21 * 60 + 30 &&
+      agora.getTime() - (st.ultimoKeepAliveFormsMs || 0) >= 35 * 60_000
+    ) {
+      st.ultimoKeepAliveFormsMs = agora.getTime();
+      try {
+        await verificarEManterSessaoGoogleForms();
+      } catch (err) {
+        console.error('Erro no keep-alive da sessão Google Forms:', err);
       }
     }
   } catch (err) {
