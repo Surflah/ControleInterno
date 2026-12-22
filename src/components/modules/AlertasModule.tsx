@@ -646,7 +646,7 @@ export default function AlertasModule({
                   opacity: a.status === 'PENDENTE' ? 1 : 0.72,
                 }}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, minWidth: 0 }}>
+                <div className="alerta-card-content">
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
                     <span
                       className={`badge ${
@@ -690,7 +690,7 @@ export default function AlertasModule({
                   )}
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                <div className="alerta-card-actions">
                   {a.linkExterno && (
                     <a
                       href={a.linkExterno}
