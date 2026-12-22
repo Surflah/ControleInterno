@@ -41,14 +41,17 @@ ENVEOF
 fi
 EOF
 
-# Sincroniza credenciais OAuth2 locais apenas no primeiro deploy (nunca sobrescreve token.json já atualizado na VPS)
+# Sincroniza credenciais OAuth2 locais apenas no primeiro deploy (nunca sobrescreve token.json já atualizado na VPS nem em queda de SSH)
 if [ -f "$LOCAL_DIR/data/google/credentials.json" ] && [ -f "$LOCAL_DIR/data/google/token.json" ]; then
-  if ! ssh -o StrictHostKeyChecking=no -p "$VPS_PORT" -i "$SSH_KEY" "$VPS_HOST" "[ -f /var/www/controleinterno/data/google/token.json ]"; then
+  TOKEN_CHECK="$(ssh -o StrictHostKeyChecking=no -p "$VPS_PORT" -i "$SSH_KEY" "$VPS_HOST" 'if [ -f /var/www/controleinterno/data/google/token.json ]; then echo EXISTS; else echo MISSING; fi' 2>/dev/null || echo SSH_ERROR)"
+  if [ "$TOKEN_CHECK" = "MISSING" ]; then
     echo "🔐 Copiando credenciais OAuth2 Google iniciais para a VPS..."
     scp -o StrictHostKeyChecking=no -P "$VPS_PORT" -i "$SSH_KEY" \
       "$LOCAL_DIR/data/google/credentials.json" \
       "$LOCAL_DIR/data/google/token.json" \
       "$VPS_HOST:/var/www/controleinterno/data/google/"
+  elif [ "$TOKEN_CHECK" = "SSH_ERROR" ]; then
+    echo "⚠️ Não foi possível checar token.json na VPS; pulando cópia por segurança."
   fi
 fi
 
