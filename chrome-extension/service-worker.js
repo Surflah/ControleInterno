@@ -1,5 +1,6 @@
 const ALARM_NAME = 'uci-relatorio-poll';
 const DEFAULT_SERVER_URL = 'https://controleinterno.camaraitapoa.sc.gov.br';
+const TARGET_EMAIL = 'flavio@camaraitapoa.sc.gov.br';
 const SCHEMA_SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const ICON_URL = chrome.runtime.getURL('icons/icon-128.png');
 
@@ -34,10 +35,25 @@ async function obterConfig() {
   };
 }
 
+function extrairEmailLogadoDoHtml(html) {
+  const mOpep = html.match(/"oPEP7c":"([^"]+@[^"]+)"/);
+  if (mOpep?.[1]) return mOpep[1].trim().toLowerCase();
+
+  const mRegistrar = html.match(
+    /(?:Registrar|Record)\s+([a-zA-Z0-9._%+-]+@camaraitapoa\.sc\.gov\.br)\s+(?:como|as)/i
+  );
+  if (mRegistrar?.[1]) return mRegistrar[1].trim().toLowerCase();
+
+  const mEmailSpan = html.match(
+    />([a-zA-Z0-9._%+-]+@camaraitapoa\.sc\.gov\.br)<\/span>/i
+  );
+  if (mEmailSpan?.[1]) return mEmailSpan[1].trim().toLowerCase();
+
+  return null;
+}
+
 function extrairEstruturaForms(html) {
-  const fbzxMatch = html.match(/name="fbzx"\s+value="([^"]+)"/);
-  const dlutMatch = html.match(/name="dlut"\s+value="([^"]+)"/);
-  const emailMatch = html.match(/([a-zA-Z0-9._%+-]+@camaraitapoa\.sc\.gov\.br)/);
+  const emailLogado = extrairEmailLogadoDoHtml(html);
 
   const campos = [];
   const dataMatch = html.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*(\[[\s\S]*?\]);\s*<\/script>/);
@@ -79,9 +95,7 @@ function extrairEstruturaForms(html) {
   const campoAceite = acharCampo(/termo\s+de\s+aceite/i);
 
   return {
-    fbzx: fbzxMatch?.[1] || '',
-    dlut: dlutMatch?.[1] || String(Date.now()),
-    emailVerificado: emailMatch?.[1] || 'flavio@camaraitapoa.sc.gov.br',
+    emailLogado,
     entryData: campoData?.entryId || null,
     entryModalidade: campoModalidade?.entryId || null,
     entryChefia: campoChefia?.entryId || null,
@@ -106,8 +120,16 @@ function resolverOpcaoDropdown(valorDesejado, opcoes) {
   return alvo || opcoes[0];
 }
 
-async function buscarViewFormNoChrome(formsUrl) {
-  const res = await fetch(formsUrl, {
+function montarUrlPorConta(formsUrl, accountIndex) {
+  return formsUrl.replace(
+    /https:\/\/docs\.google\.com\/forms\/(?:u\/\d+\/)?d\/e\//i,
+    `https://docs.google.com/forms/u/${accountIndex}/d/e/`
+  );
+}
+
+async function lerFormNoSlot(formsUrl, accountIndex) {
+  const url = montarUrlPorConta(formsUrl, accountIndex);
+  const res = await fetch(url, {
     method: 'GET',
     credentials: 'include',
     redirect: 'follow',
@@ -115,22 +137,9 @@ async function buscarViewFormNoChrome(formsUrl) {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     },
   });
-
-  if (res.status === 401 || res.status === 403) {
-    throw new Error(
-      `O Chrome não está logado no Google Forms (HTTP ${res.status}). Faça login em flavio@camaraitapoa.sc.gov.br no Chrome.`
-    );
-  }
-  if (!res.ok) {
-    throw new Error(`Google Forms retornou HTTP ${res.status} ao abrir no Chrome.`);
-  }
-
+  if (!res.ok) return null;
   const html = await res.text();
-  if (!html.includes('FB_PUBLIC_LOAD_DATA_')) {
-    throw new Error(
-      'Google pediu login ou confirmação no Chrome. Abra o formulário uma vez no navegador para manter a sessão ativa.'
-    );
-  }
+  if (!html.includes('FB_PUBLIC_LOAD_DATA_')) return null;
 
   const estrutura = extrairEstruturaForms(html);
   if (
@@ -140,62 +149,258 @@ async function buscarViewFormNoChrome(formsUrl) {
     !estrutura.entryRelatorio ||
     !estrutura.entryAceite
   ) {
-    throw new Error(
-      `Campos do formulário não encontrados completamente (${estrutura.campos.length} encontrados).`
-    );
+    return null;
   }
-
   return estrutura;
 }
 
-async function enviarRelatorioNoChrome(rel, formsUrl, responseUrl) {
-  const est = await buscarViewFormNoChrome(formsUrl);
-  const [yyyy, mm, dd] = String(rel.dataIso).split('-');
+async function encontrarContaFlavioNoChrome(formsUrl) {
+  const stored = await chrome.storage.local.get(['googleAccountIndex']);
+  const salvo = Number(stored.googleAccountIndex);
+  const candidatos = [];
+  if (Number.isInteger(salvo) && salvo >= 0 && salvo <= 4) {
+    candidatos.push(salvo);
+  }
+  for (let i = 0; i <= 4; i++) {
+    if (!candidatos.includes(i)) candidatos.push(i);
+  }
+
+  const emailsEncontrados = [];
+  for (const idx of candidatos) {
+    try {
+      const est = await lerFormNoSlot(formsUrl, idx);
+      if (!est) continue;
+      if (est.emailLogado) {
+        emailsEncontrados.push(`/u/${idx}: ${est.emailLogado}`);
+      }
+      if (est.emailLogado === TARGET_EMAIL) {
+        await chrome.storage.local.set({ googleAccountIndex: idx, googleEmail: TARGET_EMAIL });
+        return { accountIndex: idx, email: TARGET_EMAIL, estrutura: est };
+      }
+    } catch {
+      // tenta próximo índice
+    }
+  }
+
+  const detalhe = emailsEncontrados.length
+    ? ` Contas encontradas: ${emailsEncontrados.join(', ')}.`
+    : ' Nenhuma conta Google logada conseguiu abrir o formulário.';
+  throw new Error(
+    `A conta ${TARGET_EMAIL} não foi encontrada entre os perfis logados neste Chrome.${detalhe} Faça login em ${TARGET_EMAIL} no Chrome e clique em "Verificar e Enviar Agora".`
+  );
+}
+
+function aguardarCarregamentoAba(tabId, timeoutMs = 15_000) {
+  return new Promise((resolve, reject) => {
+    let concluido = false;
+    const timer = setTimeout(() => {
+      if (concluido) return;
+      concluido = true;
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      reject(new Error('Tempo esgotado ao carregar o Google Forms na aba em segundo plano.'));
+    }, timeoutMs);
+
+    function onUpdated(updatedId, changeInfo) {
+      if (updatedId !== tabId) return;
+      if (changeInfo.status === 'complete') {
+        if (concluido) return;
+        concluido = true;
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        resolve();
+      }
+    }
+
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.get(tabId).then((t) => {
+      if (t?.status === 'complete' && !concluido) {
+        concluido = true;
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        resolve();
+      }
+    }).catch(() => {});
+  });
+}
+
+function delay(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function enviarRelatorioViaAbaOculta(rel, formsUrl) {
+  const { accountIndex, email, estrutura: est } = await encontrarContaFlavioNoChrome(formsUrl);
+
   const chefiaValor = resolverOpcaoDropdown(rel.chefiaImediata || 'Presidente', est.opcoesChefia);
   const aceiteValor = est.opcaoAceite || 'Concordo.';
+  const textoLimpo = String(rel.textoRelatorio || '').trim();
 
-  const body = new URLSearchParams();
-  // E-mail verificado obrigatório da organização — SEM emailReceipt (não envia cópia por e-mail)
-  body.append('emailAddress', est.emailVerificado || 'flavio@camaraitapoa.sc.gov.br');
-  body.append(`${est.entryData}_year`, yyyy);
-  body.append(`${est.entryData}_month`, String(Number(mm)));
-  body.append(`${est.entryData}_day`, String(Number(dd)));
-  body.append(est.entryModalidade, rel.modalidade);
-  body.append(`${est.entryModalidade}_sentinel`, '');
-  body.append(est.entryChefia, chefiaValor);
-  body.append(est.entryRelatorio, String(rel.textoRelatorio || '').trim());
-  body.append(est.entryAceite, aceiteValor);
-  body.append(`${est.entryAceite}_sentinel`, '');
-  body.append('fvv', '1');
-  body.append('pageHistory', '0');
-  if (est.fbzx) body.append('fbzx', est.fbzx);
-  if (est.dlut) body.append('dlut', est.dlut);
+  const prefilledUrlObj = new URL(montarUrlPorConta(formsUrl, accountIndex));
+  prefilledUrlObj.searchParams.set('usp', 'pp_url');
+  prefilledUrlObj.searchParams.set(est.entryData, String(rel.dataIso));
+  prefilledUrlObj.searchParams.set(est.entryModalidade, String(rel.modalidade));
+  prefilledUrlObj.searchParams.set(est.entryChefia, chefiaValor);
+  prefilledUrlObj.searchParams.set(est.entryRelatorio, textoLimpo);
+  prefilledUrlObj.searchParams.set(est.entryAceite, aceiteValor);
 
-  const postRes = await fetch(responseUrl, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: body.toString(),
+  const tab = await chrome.tabs.create({
+    url: prefilledUrlObj.toString(),
+    active: false,
   });
 
-  if (postRes.status === 401 || postRes.status === 403) {
-    throw new Error(`Sessão Google no Chrome recusada ao enviar (HTTP ${postRes.status}).`);
+  try {
+    await aguardarCarregamentoAba(tab.id, 18_000);
+
+    const [prepResult] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [TARGET_EMAIL, String(rel.modalidade), aceiteValor, textoLimpo],
+      func: async (targetEmail, modalidadeVal, aceiteVal, textoVal) => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+        // 1) Aguarda até 6s pela renderização do formulário
+        let submitBtn = null;
+        for (let i = 0; i < 24; i++) {
+          const allButtons = Array.from(document.querySelectorAll('div[role="button"], button'));
+          submitBtn =
+            document.querySelector('div[role="button"][jsname="M2UYVd"]') ||
+            allButtons.find((el) => /^(enviar|submit)$/i.test((el.textContent || '').trim())) ||
+            null;
+          if (submitBtn && document.querySelector('[role="checkbox"]')) break;
+          await sleep(250);
+        }
+
+        if (!submitBtn) {
+          return {
+            ok: false,
+            erro: 'Botão Enviar não encontrado na página do Google Forms (verifique se o Chrome está logado).',
+          };
+        }
+
+        // 2) Confirma conta exata logada
+        const pageText = (document.body?.innerText || '').toLowerCase();
+        if (!pageText.includes(targetEmail.toLowerCase())) {
+          return {
+            ok: false,
+            erro: `O formulário abriu em outra conta diferente de ${targetEmail}. Envio cancelado por segurança.`,
+          };
+        }
+
+        // 3) Marca checkbox de e-mail verificado (Registrar flavio@...)
+        const checkboxes = Array.from(document.querySelectorAll('[role="checkbox"]'));
+        const emailCheckbox = checkboxes.find((cb) => {
+          const label = (cb.getAttribute('aria-label') || '').toLowerCase();
+          const containerText = (
+            cb.closest('label')?.innerText ||
+            cb.parentElement?.parentElement?.innerText ||
+            ''
+          ).toLowerCase();
+          return (
+            label.includes(targetEmail.toLowerCase()) ||
+            containerText.includes(targetEmail.toLowerCase()) ||
+            containerText.includes('registrar ')
+          );
+        });
+        if (emailCheckbox && emailCheckbox.getAttribute('aria-checked') !== 'true') {
+          emailCheckbox.click();
+          await sleep(150);
+        }
+
+        // 4) Garante toggle "Enviar uma cópia das respostas para o meu e-mail" DESMARCADO
+        const receiptSwitch = checkboxes.find((cb) => {
+          const label = (cb.getAttribute('aria-label') || '').toLowerCase();
+          const containerText = (
+            cb.closest('label')?.innerText ||
+            cb.parentElement?.parentElement?.innerText ||
+            ''
+          ).toLowerCase();
+          return label.includes('cópia') || label.includes('copy') || containerText.includes('cópia das respostas');
+        });
+        if (receiptSwitch && receiptSwitch.getAttribute('aria-checked') === 'true') {
+          receiptSwitch.click();
+          await sleep(100);
+        }
+
+        // 5) Garante radio de Modalidade e Termo de Aceite marcados
+        const radios = Array.from(document.querySelectorAll('[role="radio"]'));
+        for (const alvo of [modalidadeVal, aceiteVal]) {
+          const alvoNorm = String(alvo || '').trim().toLowerCase();
+          if (!alvoNorm) continue;
+          const radio = radios.find((r) => {
+            const dv = (r.getAttribute('data-value') || '').trim().toLowerCase();
+            const al = (r.getAttribute('aria-label') || '').trim().toLowerCase();
+            return dv === alvoNorm || al === alvoNorm;
+          });
+          if (radio && radio.getAttribute('aria-checked') !== 'true') {
+            radio.click();
+            await sleep(120);
+          }
+        }
+
+        // 6) Garante texto do relatório preenchido (caso o prefill falhe por tamanho)
+        const textInputs = Array.from(
+          document.querySelectorAll('textarea, input[type="text"]')
+        );
+        const relField = textInputs.find((el) => {
+          const listItem = el.closest('[role="listitem"]');
+          const txt = (listItem?.innerText || '').toLowerCase();
+          return txt.includes('relatório das atividades') || txt.includes('relatorio das atividades');
+        });
+        if (relField && !relField.value.trim() && textoVal) {
+          relField.focus();
+          relField.value = textoVal;
+          relField.dispatchEvent(new Event('input', { bubbles: true }));
+          relField.dispatchEvent(new Event('change', { bubbles: true }));
+          await sleep(120);
+        }
+
+        // 7) Clica em Enviar
+        submitBtn.click();
+        return { ok: true };
+      },
+    });
+
+    if (!prepResult?.result?.ok) {
+      throw new Error(prepResult?.result?.erro || 'Falha ao preencher o Google Forms no Chrome.');
+    }
+
+    // 8) Aguarda até 15s pela confirmação real de /formResponse
+    for (let i = 0; i < 30; i++) {
+      await delay(500);
+      const [check] = await chrome.scripting
+        .executeScript({
+          target: { tabId: tab.id },
+          func: () => {
+            const href = window.location.href;
+            const txt = (document.body?.innerText || '').toLowerCase();
+            const confirmado =
+              href.includes('/formResponse') &&
+              (txt.includes('resposta foi registrada') ||
+                txt.includes('response has been recorded') ||
+                txt.includes('enviar outra resposta') ||
+                txt.includes('submit another response'));
+            if (confirmado) return { status: 'OK' };
+
+            const alerta = Array.from(document.querySelectorAll('[role="alert"]'))
+              .map((el) => (el.textContent || '').trim())
+              .find((t) => t.length > 3);
+            if (alerta) return { status: 'ERRO', erro: alerta };
+
+            return { status: 'AGUARDANDO' };
+          },
+        })
+        .catch(() => [{ result: { status: 'AGUARDANDO' } }]);
+
+      if (check?.result?.status === 'OK') {
+        return email;
+      }
+      if (check?.result?.status === 'ERRO') {
+        throw new Error(`Google Forms recusou o envio: ${check.result.erro}`);
+      }
+    }
+
+    throw new Error('Tempo esgotado aguardando a confirmação do Google Forms após clicar em Enviar.');
+  } finally {
+    await chrome.tabs.remove(tab.id).catch(() => {});
   }
-
-  const respHtml = await postRes.text();
-  const sucesso =
-    postRes.ok &&
-    /(resposta\s+foi\s+registrada|response\s+has\s+been\s+recorded|freebirdFormviewerViewResponseConfirmationMessage|Sua\s+resposta)/i.test(
-      respHtml
-    );
-
-  if (!sucesso) {
-    throw new Error(`Google Forms não confirmou o registro (HTTP ${postRes.status}).`);
-  }
-
-  return est.emailVerificado || 'flavio@camaraitapoa.sc.gov.br';
 }
 
 async function notificar(id, title, message) {
@@ -256,12 +461,13 @@ async function executarCicloExtensao(forcarSyncSchema = false) {
     const precisaSyncSchema =
       !data.schemaCacheado ||
       forcarSyncSchema ||
+      googleEmail !== TARGET_EMAIL ||
       Date.now() - Number(stLocal.lastSchemaSyncMs || 0) >= SCHEMA_SYNC_INTERVAL_MS;
 
     if (precisaSyncSchema && data.googleFormsUrl) {
       try {
-        const est = await buscarViewFormNoChrome(data.googleFormsUrl);
-        googleEmail = est.emailVerificado || googleEmail;
+        const { email, estrutura: est } = await encontrarContaFlavioNoChrome(data.googleFormsUrl);
+        googleEmail = email;
         await apiBridge(serverUrl, token, 'POST', {
           action: 'SYNC_SCHEMA',
           emailDetectado: googleEmail,
@@ -282,7 +488,7 @@ async function executarCicloExtensao(forcarSyncSchema = false) {
           googleEmail,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erro ao ler formulário no Chrome.';
+        const msg = err instanceof Error ? err.message : 'Erro ao localizar conta flavio@ no Chrome.';
         await chrome.storage.local.set({
           lastCheckAt: agoraIso,
           lastStatus: 'LOGIN_GOOGLE_PENDENTE',
@@ -307,11 +513,7 @@ async function executarCicloExtensao(forcarSyncSchema = false) {
       await chrome.storage.session.set({ sendingIds });
 
       try {
-        const emailUsado = await enviarRelatorioNoChrome(
-          rel,
-          data.googleFormsUrl,
-          data.googleFormsResponseUrl
-        );
+        const emailUsado = await enviarRelatorioViaAbaOculta(rel, data.googleFormsUrl);
         await apiBridge(serverUrl, token, 'POST', {
           action: 'CONFIRMAR_ENVIO',
           id: rel.id,

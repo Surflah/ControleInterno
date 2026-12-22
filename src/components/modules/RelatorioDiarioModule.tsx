@@ -1031,8 +1031,9 @@ export default function RelatorioDiarioModule() {
             </li>
             <li>
               Clique em <strong>Carregar sem compactação</strong> e selecione a pasta descompactada{' '}
-              <code>controle-interno-extensao</code>. Pronto — a extensão sincroniza os campos e
-              ativa o botão <strong>Abrir Formulário Já Preenchido</strong> também no celular!
+              <code>controle-interno-extensao</code>. Em atualizações futuras, basta substituir os
+              arquivos da pasta e clicar em <strong>↻ Recarregar</strong> na extensão em{' '}
+              <code>chrome://extensions</code>.
             </li>
           </ol>
 

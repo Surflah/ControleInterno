@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Controle Interno — Relatório Diário",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Envia automaticamente o Relatório Diário aprovado usando sua sessão ativa do Chrome na Câmara Municipal de Itapoá (sem cURL).",
-  "permissions": ["alarms", "storage", "notifications"],
+  "permissions": ["alarms", "storage", "notifications", "tabs", "scripting"],
   "host_permissions": [
     "https://docs.google.com/*",
     "https://accounts.google.com/*",
